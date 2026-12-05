@@ -1,0 +1,32 @@
+SDK ?= /opt/m68k-amigaos
+XPK_INCLUDE ?= deps/xpk_Develop/Include/C
+CC := $(SDK)/bin/m68k-amigaos-gcc
+AS := $(SDK)/bin/vasmm68k_mot
+OUT := gcc-build
+SRC := SD3
+CFLAGS := -I"$(XPK_INCLUDE)" -m68000 -Os -std=gnu89 -funsigned-char -fno-strict-aliasing -fno-builtin -fcommon
+CS := $(wildcard $(SRC)/*.c)
+OBJS := $(patsubst $(SRC)/%.c,$(OUT)/%.o,$(CS))
+ASMS := DMA Interrupt TrackDecode
+all: $(OUT)/SD $(OUT)/SD.info
+$(OUT):
+	mkdir -p $@
+$(OUT)/%.o: $(SRC)/%.c | $(OUT)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+$(OUT)/%.o: $(SRC)/%.a $(SRC)/SD.i $(SRC)/call.i | $(OUT)
+	$(AS) -quiet -m68000 -Fhunk -I$(SRC) -I$(SDK)/m68k-amigaos/ndk-include -o $@ $<
+$(OUT)/startup.o: SD3/startup.S | $(OUT)
+	$(CC) -m68000 -c $< -o $@
+$(OUT)/SD: $(OUT)/startup.o $(OBJS) $(addprefix $(OUT)/,$(addsuffix .o,$(ASMS)))
+	$(CC) -m68000 -nostartfiles -o $@ $^ -lamiga
+$(OUT)/SD.info: $(SRC)/SD.info | $(OUT)
+	cp $< $@
+
+-include $(OBJS:.o=.d)
+
+$(OUT)/smoke.o: host/m68k_smoke.c | $(OUT)
+	$(CC) $(CFLAGS) -I$(SRC) -c $< -o $@
+$(OUT)/smoke: $(OUT)/smoke.o $(OUT)/adffile.o $(OUT)/adf.o $(OUT)/TrackDecode.o | $(OUT)/smoke-start.o
+	$(CC) -m68000 -nostartfiles -o $@ $(OUT)/smoke-start.o $^ -lamiga
+$(OUT)/smoke-start.o: host/smoke-start.S | $(OUT)
+	$(CC) -m68000 -c $< -o $@
