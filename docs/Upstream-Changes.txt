@@ -1,0 +1,36 @@
+37.13
+
+- Fixed enforcer hits generated when a non-main window was opened
+through ARexx on a NOGUI invocation
+
+- Fixed dates (1994 was not appearing here and there)
+
+37.12
+
+- Auto now does not display the warning requester when set via ARexx
+
+- The Error console has AUTO/CLOSE
+
+37.11
+
+- Fixed enforcer hits when launching a second copy (was using a NULL
+Task pointer).
+
+- Implemented automatic read of sources when using buffers & auto:
+write-protected disks in the source drive are READ.
+
+- New keyword NoStartup in order to avoid the execution of the
+startup script.
+
+37.9
+
+- New handling of the windows: the current Zoom/Unzoomed state is tracked,
+so that it is possible to open directly a zoomed window.
+
+- Fixed bug with the Star-Trek effect and in general with AttempLockLayerRom().
+
+- Added the SmartRefresh option (only through ARexx) which changes the refresh
+type of the windows.
+
+- Fixed problem with delayed update of the Elapsed gadget (it wouldn't have
+been refreshed at the end).
