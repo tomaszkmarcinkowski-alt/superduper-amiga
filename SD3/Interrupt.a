@@ -1,0 +1,200 @@
+		INCLUDE "resources/disk.i"
+		INCLUDE "hardware/custom.i"
+		INCLUDE "hardware/cia.i"
+		INCLUDE "hardware/intbits.i"
+		INCLUDE	"hardware/adkbits.i"
+		INCLUDE	"hardware/dmabits.i"
+		INCLUDE "devices/timer.i"
+		INCLUDE "SD.i"
+
+AbsExecBase	EQU	4
+
+		XREF	_custom
+		XREF	_ciab
+
+		SECTION data,DATA
+
+		XREF _LVOSignal
+		XREF _LVOCause
+		XREF _LVOGetMsg
+
+		SECTION text,CODE
+
+		XREF _BeginIO
+
+		XDEF _SyncCode
+		XDEF _InterruptCode
+		XDEF _SoftIntCode
+		XDEF _SoftIntCode2
+		XDEF _SyncIntCode
+		XDEF _SyncIntCode2
+
+********************************************************
+*
+* _SyncCode
+*
+* This code is the interrupt server for DSKSYNC
+*
+* Input:	a1	is_Data field, i.e., the pointer to SyncIntData
+*		a0	base of _custom chips
+*		d1	intenar & intreqr
+*		a6	ExecBase
+*		a5	Usable without restoring it
+*
+********************************************************
+
+_SyncCode	move.l	a0,a5
+		tst.w	SD_SecCounter(a1)
+		beq.s	SC_10
+
+CheckEnableSec	tst.b	SD_EnableSecCounter(a1)		Are we enabled to count?
+		beq.s	SC_10				No, exit
+
+IncCounter	add.w	#1,SD_SecCounter(a1)		Add 1 to the counter
+		bne.s	CauseSyncInt			; if it's not 0 we Cause()
+		move.w	#INTF_DSKSYNC,intena(a5)	Disable sync interrupts
+		tst.b	SD_GetSync(a1)			Should we get the sync?
+		beq.s	StopNow				If not we stop *NOW!*
+CauseSyncInt	clr.b	SD_EnableSecCounter(a1)		Disable the sector count
+		move.l	SD_SyncInt(a1),a1		Load the SyncSoftInt pointer in a1
+		jsr	_LVOCause(a6)			Cause() the SoftSyncInt and exit
+		bra.s	SC_10
+
+StopNow		move.w	#$8000,dsklen(a5)
+		move.w	#$8000,dsklen(a5)
+
+SC_10		move.w	#INTF_DSKSYNC,intreq(a5)
+		rts
+
+********************************************************
+*
+* _SyncIntCode
+*
+* This code is the interrupt server for the sync softint
+*
+* Input:	a1	is_Data field, i.e., SyncIntData
+*
+********************************************************
+
+_SyncIntCode	move.l	SD_SyncInt_tr(a1),a0		This code is Cause()d and
+		moveq.l	#0,d0				simply forwards a 64µs timerequest
+		move.l	d0,(IOTV_TIME+TV_SECS)(a0)
+		moveq.l	#64,d0
+		move.l	d0,(IOTV_TIME+TV_MICRO)(a0)
+		move.l	a0,-(a7)
+		jsr	_BeginIO
+		addq.l	#4,a7
+		rts
+
+_SyncIntCode2	movem.l	a1/a6,-(a7)
+		move.l	AbsExecBase.W,a6
+		move.l	SD_SyncIntPort(a1),a0
+		jsr	_LVOGetMsg(a6)
+		movem.l	(a7)+,a1/a6			All this puts in d0 the message
+		tst.w	SD_SecCounter(a1)		Have we counted all sectors?
+		bne.s	EnableCount			No, don't stop DMA
+		lea.l	_custom,a0
+		move.w	#$8000,dsklen(a0)
+		move.w	#$8000,dsklen(a0)
+EnableCount	move.b	#1,SD_EnableSecCounter(a1)	Else simply enable the sector counter
+		rts
+
+********************************************************
+*
+* _InterruptCode
+*
+* This code is the interrupt server for DSKBLK.
+*
+* Input:	a1	is_Data field, i.e., DiskBlockServerData
+*		a0	base of _custom chips
+*		d1	intenar & intreqr
+*		a6	ExecBase
+*		a5	Usable without restoring it
+*
+********************************************************
+
+_InterruptCode	move.w	#INTF_DSKSYNC,intena(a0)	disable sync interrupts
+		move.w	#INTF_DSKSYNC,intreq(a0)	and clear them
+		move.l	a0,a5
+		move.l	DBSD_SoftInt(a1),d0		Should we cause a SoftInt?
+		beq.s	SignalTask			No, just signal the task
+		move.l	d0,a1
+		jsr	_LVOCause(a6)
+		bra.s	IC_10
+
+SignalTask	move.l	ISD_Mask(a1),d0
+		move.l	ISD_Task(a1),a1
+		jsr	_LVOSignal(a6)
+
+IC_10		move.w	#INTF_DSKBLK,intena(a5)		Clear & disable block interrupts
+		move.w	#INTF_DSKBLK,intreq(a5)
+		rts
+
+********************************************************
+*
+* _SoftIntCode
+*
+* This code is a software interrupt.
+*
+* Input:	a1	is_Data field, i.e., SoftIntData
+*
+********************************************************
+
+_SoftIntCode	move.l	SID_SoftInt_tr(a1),-(a7)	Else we post an after write
+		jsr	_BeginIO				delay (already set by the
+		addq.l	#4,a7				main program)
+		rts
+
+_SoftIntCode2	movem.l	a1/a6,-(a7)
+		move.l	AbsExecBase.w,a6
+		move.l	SID_SoftIntPort(a1),a0
+		jsr	_LVOGetMsg(a6)
+		movem.l	(a7)+,a1/a6
+		tst.l	SID_VerifyBuffer(a1)		If the Verify buffer is non-null
+		bne.s	SIC_10				we verify, else we simply signal
+		move.l	ISD_Mask(a1),d0
+		move.l	ISD_Task(a1),a1
+		jmp	_LVOSignal(a6)
+
+SIC_10		move.l	SID_DiskBlockServerData(a1),a0
+		tst.l	DBSD_SoftInt(a0)		If the SoftInt field is NULL
+		beq.s	StartVerify			we already selected everything
+							;and we waited for the side select
+
+		moveq.l	#0,d0				else we have to set up everything
+		move.l	d0,DBSD_SoftInt(a0)		for verify
+		lea.l	_custom,a0
+		move.w	#DSKDMAOFF,dsklen(a0)			Off with disk DMA
+		move.w	#SYNC,dsksync(a0)
+		move.l	SID_ADKCON(a1),d0
+		move.w	d0,adkcon(a0)
+		swap.w	d0
+		move.w	d0,adkcon(a0)				This sets ADKCON
+		move.w	SID_CIABPRB(a1),d0
+		lea.l	_ciab,a0
+		or.b	#DSKSEL,ciaprb(a0)
+		bclr.b	#CIAB_DSKMOTOR,ciaprb(a0)
+		move.b	d0,ciaprb(a0)				Selects unit
+		move.l	SID_SoftInt_tr(a1),a0
+		moveq.l	#0,d0
+		move.l	d0,(IOTV_TIME+TV_SECS)(a0)
+		move.l	#1000,(IOTV_TIME+TV_MICRO)(a0)		Set the side select wait to 1ms
+		move.l	a0,-(a7)
+		jsr	_BeginIO				and posts it
+		addq.l	#4,a7
+		rts
+
+StartVerify	lea.l	_custom,a0
+		move.l	SID_VerifyBuffer(a1),dskpt(a0)
+		move.w	SID_VerifyLength(a1),d0
+		lsr.w	#1,d0
+		or.w	#DMAF_SETCLR,d0
+		move.w	#INTF_DSKBLK,intreq(a0)			Clear block interrupt
+		move.w	#INTF_SETCLR!INTF_DSKBLK,intena(a0)	Activate block interrupt
+		move.w	d0,dsklen(a0)
+		move.w	d0,dsklen(a0)
+		move.w	#INTF_DSKSYNC,intreq(a0)		Clear sync interrupt
+		move.w	#INTF_SETCLR!INTF_DSKSYNC,intena(a0)	Activate sync interrupt
+		rts
+
+		END

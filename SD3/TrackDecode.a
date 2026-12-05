@@ -1,0 +1,711 @@
+		INCLUDE "call.i"
+		INCLUDE "hardware/custom.i"
+		INCLUDE	"hardware/dmabits.i"
+		INCLUDE	"hardware/cia.i"
+		INCLUDE "SD.i"
+
+AbsExecBase	EQU	4
+
+
+
+		SECTION data,DATA
+
+		XREF _GfxBase
+		XREF _SysBase
+
+		XREF _SPT
+
+		XREF _LVOQBlit
+		XREF _LVOWait
+		XREF _LVOSignal
+
+		SECTION text,CODE
+
+		XDEF _ArrangeTrack
+		XDEF _CheckCheckSums
+		XDEF _MFMTrack
+		XDEF _RenumberTrack
+		XDEF _CompareTracks
+		XDEF _DecodeLong
+		XDEF _EncodeLong
+		XDEF _EncodeSector
+		XDEF _DecodeSector
+		XDEF _CheckSum
+		XDEF _CheckTrack
+		XDEF _CheckBlocks
+		XDEF _FindSync
+
+*********************************************************************************
+*										*
+* NOTE: much of this code & comments was derived from Dirk Reisig's TrackSalve. *
+*                                                                               *
+* Usually, the extended blitnode in a2 propagates to all other calls.           *
+*                                                                               *
+* All routines preserve all register, excepted a0,a1,d0,d1.                     *
+*                                                                               *
+*********************************************************************************
+
+
+********************************************************************************
+*
+* _CheckTrack
+*
+* Computes a 32-bit wide checksum of a MFM or buffer track.
+*
+* Input:	a0	Track
+*		d1.w	Length
+*
+* Output:	d0	Checksum
+*
+*******************************************************************************
+
+_CheckTrack	moveq	#0,d0
+		lsr.w	#2,d1
+		subq.w	#1,d1
+CkT_10		add.l	(a0)+,d0
+		dbra	d1,CkT_10
+		rts
+
+***********************************************************
+*
+* _CheckBlocks returns the checksum of a series of blocks
+*
+*	a0: pointer to an array of pointers which locate the 512 byte buffers
+*	d2.w: number of blocks to be checked
+*
+* d0: checksum
+* d1: loop counter (byte)
+* d2: loop counter (block)
+*
+**********************************************************
+
+_CheckBlocks	move.l	d2,-(a7)
+		moveq	#0,d0
+		subq.w	#1,d2
+
+CB_10		moveq	#512/4-1,d1
+		move.l	(a0)+,a1	Load the new block pointer
+CB_20		add.l	(a1)+,d0
+		dbra	d1,CB_20
+		dbra	d2,CB_10
+		move.l	(a7)+,d2
+		rts
+
+*****************************************************************************
+*
+*  SearchSync
+*
+*  Searches for a SYNC. If found, d0 is >=0 and a0 points to the word
+*  after the SYNC. If no SYNC was found, d0 is <0 and the negative
+*  flag is set (so you can branch with a bmi).
+*
+*  NOTE: The SYNC is supposed to be word-aligned!
+*
+*  Input:	d0.w	Number of bytes to check
+*		a0	Start address to search
+*
+*  Output:	a0	Just After sync
+*		d0.w	Bytes left
+*
+*****************************************************************************
+
+SearchSync	lsr.w	#1,d0				Bytecount to wordcount
+		move.w	#SYNC,d1			Loads SYNC into register
+SSLoop		cmp.w	(a0)+,d1			Tests for sync
+		dbeq	d0,SSLoop
+		add.w	d0,d0				Wordcount to bytecount
+		rts
+
+
+*****************************************************************************
+*
+*  _FindSync
+*
+*  Exactly like SearchSync, but returns NULL (the right pointer)
+*  if the SYNC wasn't (was) found in d0. This allows use from C.
+*
+*  Input:	d0.w	Number of bytes to check
+*		a0	Start address to search
+*
+*  Output:	d0	The SYNC found, or NULL if no SYNC
+*
+*****************************************************************************
+
+_FindSync	bsr	SearchSync
+		bmi.s	FT_NotFound
+		move.l	a0,d0
+		rts
+FT_NotFound	moveq	#0,d0
+		rts
+
+
+*****************************************************************************
+*
+*  _DecodeLong
+*
+*  Get two longwords and decode them into one longword.
+*
+*  Input:	a0	Data source
+*
+*  Output:	d0	Decoded longword
+*		a0	Proper aligned for next access
+*
+*****************************************************************************
+
+_DecodeLong	move.l (a0)+,d0
+		move.l (a0)+,d1
+		and.l	#$55555555,d0			Remove MFM bits
+		and.l	#$55555555,d1
+		add.l	d0,d0				Line up
+		or.l	d1,d0				Melt
+		rts
+
+*****************************************************************************
+*
+*  _EncodeLong
+*
+*  Write a longword in memory as two coded longwords. DOESN'T set MFM bits.
+*
+*  Input:	d0	to encode
+*		a0	destination
+*
+*  Output:	a0	properly aligned for next access
+*
+*****************************************************************************
+
+_EncodeLong	move.l	d0,d1				Encode one longword
+		lsr.l	#1,d0				Even bits
+		move.l	d0,(a0)+			Store even bits
+		move.l	d1,(a0)+			Store odd bits
+		rts					; We do not care about the timing bits
+
+
+*****************************************************************************
+*
+*  _CheckSum
+*
+*  Calculate checksums.
+*
+*  Input:	d1.w	Length in longs
+*		a0	Begin of block
+*
+*  Output:	d0	Checksum
+*		a0	Aligned to begin of next block
+*
+*****************************************************************************
+
+_CheckSum	move.l d2,-(a7)
+		move.l	(a0)+,d0			Get part the first long
+		subq.w	#2,d1
+10$		move.l	(a0)+,d2			Get longs
+		eor.l	d2,d0				Checksum algorithm
+		dbra	d1,10$				Loop
+		and.l	#$55555555,d0			Select relevant bits
+		move.l (a7)+,d2
+		rts
+
+*****************************************************************************
+*
+*  _ArrangeTrack
+*
+*  Takes a bit flux as it comes from a WORDSYNC'd RAWREAD. Moves the
+*  sectors after the gap in the right point, restoring the gap & sync.
+*
+*  Input:	a0	Where to start the search (and then move)
+*		d0.w	How much to search (pratically, the gap)
+*		d1.w	How much to move (how many sectors)
+*		a2	The extended blitnode
+*
+*  Output:	d0	1 if error, 0 if all OK
+*
+*****************************************************************************
+
+_ArrangeTrack
+		movem.l d2/a3,-(a7)
+		move.l	a0,a3				preserve buffer search start
+		move.w	d1,d2				and how many sectors we want
+		addq.l	#6,a0				we really don't want to get it *that* soon
+		subq.w	#6,d0				accordingly
+
+		bsr	SearchSync
+		bmi	AT_Error			; No sync found---not good.
+		cmp.w	#SYNC,(a0)
+		beq.s	AT_10
+		subq.w	#2,a0				We are on the second sync
+AT_10		subq.w	#6,a0				This is our sector
+		move.w	d2,d0
+		or.w	#(SE_SIZE/2)<<HSIZEBITS,d0	the blitsize (SE_SIZE/2*d0)
+		move.w	d0,bn_blitsize(a2)
+		move.l	a0,EBN_P1(a2)			Source
+		move.l	a3,EBN_P2(a2)			Destination
+		lea.l	BF_BM10(pc),a0			Lea blitter function
+		move.l	a0,bn_function(a2)		Function into blitnode
+		bsr DoBlit
+
+		move.l	#$AAAAAAAA,(a3)+
+		move.l	#SYNCSYNC,(a3)+			correct values here
+		moveq	#0,d0
+AT_Return
+		movem.l (a7)+,d2/a3
+		rts
+
+AT_Error	moveq	#1,d0
+		bra.s	AT_Return
+
+
+*********************************************************************
+*
+* _CheckCheckSums
+*
+* Checks for all checksums (in both header & data) in a number
+* of MFM encoded sectors. Return 0 if all is OK, 1 on failure.
+*
+*	Input:		a0	first block
+*			d0.w	number of blocks
+*
+*	Output:		d0	0 if all ok, 1 on error
+*
+*********************************************************************
+
+_CheckCheckSums	movem.l	d2/d3,-(a7)
+		move.w	d0,d2
+		subq.w	#1,d2				we DBRA on it
+
+CCS_Loop	addq	#SE_Header,a0
+		moveq	#HE_SIZE/2+TD_LABELSIZE/2,d1	Size of checksum area (longs)
+		bsr	_CheckSum			Calculate checksum
+		move.l	d0,d3				Keep checksum
+		bsr	_DecodeLong			Decode it
+		cmp.l	d3,d0				The same?
+		bne.s	CCS_BadStuff			No..
+		bsr	_DecodeLong			Decode second checksum
+		move.l	d0,d3				keep it
+		move.w	#TD_SECTOR/2,d1			Size of checksum area (longs)
+		bsr	_CheckSum			Calculate checksum
+		cmp.l	d3,d0				The same?
+		bne.s	CCS_BadStuff			no...
+		dbra	d2,CCS_Loop
+		moveq	#0,d0
+
+CCS_return	movem.l (a7)+,d2/d3
+		rts
+
+CCS_BadStuff	moveq	#1,d0
+		bra.s	CCS_return
+
+
+
+*********************************************************************
+*
+*  _RenumberTrack
+*
+*  Take an ordered, MFM-encoded track and renumber the ``how much for the gap''
+*  data in it. Replaces checksums, but you'll probably need to re-MFM-encode it.
+*
+*  Input:	a0	Source
+*
+*********************************************************************
+
+_RenumberTrack	move.l	d2,-(a7)
+		move.w	_SPT,d2
+		subq	#1,d2			_SPT times all that stuff
+		addq.l	#SE_Header,a0		Let's move to the header
+
+RT_loop		bsr	_DecodeLong		get the header
+		move.b	d2,d0
+		addq.b	#1,d0			put in new stuff
+		subq	#8,a0
+		bsr	_EncodeLong		rewrite it
+		subq.w	#8,a0
+		moveq	#(HE_SIZE+TD_LABELSIZE)/2,d1
+		bsr	_CheckSum		and checksum it
+		bsr	_EncodeLong		write the checksum
+		lea.l	SE_SIZE-SE_SumD+SE_Header(a0),a0	move to the next one
+		dbra	d2,RT_loop
+		move.l	(a7)+,d2
+		rts
+
+
+*********************************************************************
+*
+*  _MFMTrack
+*
+*  This routine is to be called just before a write to disk.
+*  Set or clear all non-data bits as required to meet the MFM standard except those
+*  of the syncwords.
+*
+*  Input:	a0	Our buffer (_SPT blocks)
+*		a2	The extended blit node
+*
+*********************************************************************
+
+_MFMTrack	movem.l	a0,-(a7)			Save buffer (to restore syncs)
+		move.l	a0,EBN_P0(a2)			Begin of block
+		move.w	_SPT,d1
+		move.w	d1,d0
+		mulu.w	#SE_SIZE,d0
+		lea.l	-2(a0,d0.w),a0			Add track size to get address of last word
+		move.l	a0,EBN_P1(a2)			Into control structure
+		move.w	d1,d0
+		add.w	#((SE_SIZE/2)<<HSIZEBITS),d0
+		move.w	d0,bn_blitsize(a2)		Merge sector size into blitsize word
+		lea.l	BF_MT10(pc),a0
+		move.l	a0,bn_function(a2)		First blitter function
+		bsr DoBlit
+
+*--	The syncs are gone.  Restore them.
+
+		movem.l	(a7)+,a0
+		lea.l	SE_Sync(a0),a0			Lea first sync
+		move.w	_SPT,d0
+		subq.w	#1,d0
+		move.l	#SYNCSYNC,d1			The sync pattern
+MT_PutSync	move.l	d1,(a0)				Restore sync
+		lea.l	SE_SIZE(a0),a0			Ea of next sync
+		dbra	d0,MT_PutSync			Loop..
+
+		rts
+
+
+**********************************************************************
+*
+*  _CompareTracks
+*
+*  Compare data in two trackbuffers using the blitter.
+*  A simple compare is not possible: the data could be the same but
+*  arranged differently. This routine is rather sensitive, since it
+*  compares every bit of the _SPT encoded blocks (MFM bits too). So
+*  some care must be taken to set to equal values a couple of
+*  block starts (#$AAAAAAAA44894489) which could be different for
+*  several reasons. The chance to lose a verify error because of
+*  this it's so low it doesn't even deserve a mention.
+*
+*  Input:	a0	source track
+*		a1	verify track, first part to compare (after gap)
+*		a3	verify track, second part to compare (buffer start)
+*		a2	extended blitnode
+*		d0.w	how much to compare the first time (0 if buffer perfectly aligned)
+*
+*  Output:	d0	Zero if buffers are the same, -1 in case of error
+*
+**********************************************************************
+
+_CompareTracks	move.w	d0,bn_blitsize(a2)		Number of sectors to compare the first time
+		moveq.l	#0,d0
+		move.l	a0,EBN_P0(a2)			Into blitnode
+		move.l	a1,EBN_P1(a2)			Begin of first compare in the verify buffer into blitnode
+		move.l	a3,EBN_P2(a2)			Into blitnode
+		move.l	d0,EBN_P3(a2)
+		lea.l	BF_CMP10(pc),a0			First blitter compare function
+		move.l	a0,bn_function(a2)		Into blitnode
+		bsr DoBlit
+		move.l	EBN_P3(a2),d0			Return value of blitter compare function
+		rts
+
+
+**********************************************************************
+*
+*  _DecodeSector
+*
+*  Decodes an MFM sector. The sector is decoded by the blitter into the upper
+*  halve of the source.
+*
+*  Input:	a0	sector pointer
+*		a2	extended blitnode
+*
+**********************************************************************
+
+_DecodeSector	lea.l	TD_SECTOR-2(a0),a0		Find end of lower half
+		move.l	a0,EBN_P0(a2)			Is pointer for blitter
+		lea.l	TD_SECTOR(a0),a0		Find end of upper half
+		move.l	a0,EBN_P1(a2)			Ponter for blitter
+		move.l	a0,EBN_P2(a2)			We decode into the upperhalf
+		lea.l	BF_DS10(pc),a0			Blitter decode function
+		move.l	a0,bn_function(a2)		Function into blitnode
+		bra.s	DoBlit
+
+
+**********************************************************************
+*
+*  _EncodeSector
+*
+*  We copy the upperhalf of the buffer to the lower half but shifted
+*  right one bit. MFM bits are NOT set.
+*
+*  Input:	a0	The sector (with upperhalf filled by the databits)
+*		a2	The extended blitnode
+*
+**********************************************************************
+
+_EncodeSector	move.l	a0,EBN_P3(a2)			Lowerhalf is destination
+		lea.l	TD_SECTOR(a0),a0		Set pointer to upperhalf
+		move.l	a0,EBN_P2(a2)			Upperhalf is  source
+		lea.l	BF_ES20(pc),a0			Shift & copy function
+		move.l	a0,bn_function(a2)		First blitter function
+		; here we fall into DoBlit
+
+*********************************************************
+*
+* DoBlit
+*
+* Calls QBlit and waits.
+*
+* Input:	a2	extended blitnode we're going to call
+*
+*********************************************************
+
+
+DoBlit		move.l	a6,-(a7)
+		move.l	a2,a1				load the blitnode in a1
+		GfxCall QBlit				Control is returned immedately so we must wait here
+		move.l  EBN_Mask(a2),d0
+		ExCall	Wait				Wait for a signal we sent to ourself from within Gfx
+		move.l	(a7)+,a6
+		rts
+
+
+
+*********************************************************
+*
+*  QBlit functions.  Parameters are passed by the blitnode structure.
+*  We have exclusive control over the blitter here.
+*  NB!	This code is executed under control of other regimes. Behave well.
+*
+*  Input:	a0	Pointer to blitter
+*		a1	Pointer to blitnode
+*
+*  Output:	d0	-1, meaning not ready
+*
+
+*-------------------------------------------------------*
+*
+*  Take a (faulting) MFM-word and convert it to BF (My name: Balanced Format):
+*
+*  Take the data bits (mask $5555), shift them right one bit, invert them,
+*  and store them merged with the original databits back into the same
+*  location.  Now we have the BF-format.
+*
+
+;							     __
+BLITLF		set	ABC+ANBC+ANBNC+NANBNC		D=AC+BC
+BLITUSE		set	SRCA+SRCB+DEST
+SHIFTA		set	0<<ASHIFTSHIFT
+SHIFTB		set	1<<BSHIFTSHIFT
+
+CTL0		set	SHIFTA+BLITUSE+BLITLF
+CTL1		set	SHIFTB				Ascending, Area
+
+BF_MT10		bsr.s	BF_SetBlitMod
+		move.l	EBN_P0(a1),d1			Begin of block
+		move.l	d1,bltapt(a0)			Into A
+		move.l	d1,bltbpt(a0)			Into B
+		move.l	d1,bltdpt(a0)			Begin of block into D
+		move.w	#$5555,bltcdat(a0)		Datamask
+		move.l	#CTL0<<16+CTL1,bltcon0(a0)	Instruct blitter its operation
+		move.w	bn_blitsize(a1),bltsize(a0)	Start blit
+		lea.l	BF_MT20(pc),a0
+		move.l	a0,bn_function(a1)		Next function
+		moveq	#-1,d0
+		rts
+
+*-------------------------------------------------------*
+*
+*  Take a BF word and convert it to MFM:
+*
+*  Take a BF word, invert it, shift it left one bit, and AND it with
+*  the original BF word. Now it is MFM.
+
+;							_
+BLITLF		set	NABC+NABNC			AB
+BLITUSE		set	SRCA+SRCB+DEST
+SHIFTA		set	1<<ASHIFTSHIFT
+SHIFTB		set	0<<BSHIFTSHIFT
+
+CTL0		set	SHIFTA+BLITUSE+BLITLF
+CTL1		set	SHIFTB+BC1F_DESC		Descending: leftshifts
+
+BF_MT20		move.l	EBN_P1(a1),d1			End of block
+		move.l	d1,bltapt(a0)			All blitter pointers to it
+		move.l	d1,bltbpt(a0)
+		move.l	d1,bltdpt(a0)
+		move.l	#CTL0<<16+CTL1,bltcon0(a0)	Instruct blitter its operation
+		move.w	bn_blitsize(a1),bltsize(a0)	Start blit
+		bra.s	BF_QuitBlit
+
+
+*-------------------------------------------------------*
+
+BF_SetBlitMod	moveq.l	#0,d0
+		move.l	d0,bltcmod(a0)			Clear c and b modulus
+		move.l	d0,bltamod(a0)			Clear a and d modulus
+		moveq.l	#-1,d0				Build mask
+		move.l	d0,bltafwm(a0)			Set first and last word mask
+		rts
+
+BF_QuitBlit	lea.l	BF_End(pc),a0
+		move.l	a0,bn_function(a1)		Next function
+		moveq.l	#-1,d0
+		rts
+
+
+*-------------------------------------------------------*
+*
+*  Copy the source block to the destination and shift it right one bit.
+*
+
+BLITLF	set	ABC+ABNC+ANBC+ANBNC			D=A
+BLITUSE	set	SRCA+DEST				As memory input
+SHIFTA	set	1<<ASHIFTSHIFT
+SHIFTB	set	0<<BSHIFTSHIFT
+
+CTL0	set	SHIFTA+BLITUSE+BLITLF
+CTL1	set	SHIFTB					Ascending: shift right, Area mode
+
+BF_ES20		bsr.s	BF_SetBlitMod
+BF_ES25		move.l	EBN_P2(a1),bltapt(a0)		Source pointer
+		move.l	EBN_P3(a1),bltdpt(a0)		Destination
+		move.l	#CTL0<<16+CTL1,bltcon0(a0)	Instruct blitter its operation
+		move.w	#((TD_SECTOR/2)<<HSIZEBITS)+1,bltsize(a0)	Start blit
+		bra.s	BF_QuitBlit
+
+*-------------------------------------------------------*
+*
+*  To decode we mask the first word, shift it left, and OR it with the masked second word.
+*  This way we do it with the CPU. The blitter can perform this algorith: Shift the first
+*  word by one bit, AND it with the inverted mask and OR it with the second word which is
+*  ANDed with the true mask: D=((A>>1).NC)+BC
+*
+
+;						        	         _
+BLITLF		set	ABC+ABNC+ANBNC+NABC		Results into: D=AC+BC
+BLITUSE		set	SRCA+SRCB+DEST			Two sources and one destination
+SHIFTA		set	1<<ASHIFTSHIFT			Shift source A by one bit
+SHIFTB		set	0<<BSHIFTSHIFT
+
+CTL0		set	SHIFTA+BLITUSE+BLITLF
+CTL1		set	SHIFTB+BC1F_DESC		Descending: shift right, Area mode
+
+BF_DS10		bsr.s	BF_SetBlitMod
+		move.l	EBN_P0(a1),bltapt(a0)		Source pointer A
+		move.l	EBN_P1(a1),bltbpt(a0)		Source pointer B
+		move.l	EBN_P2(a1),bltdpt(a0)		Destination
+		move.w	#$5555,bltcdat(a0)		Datamask into C data register
+		move.l	#CTL0<<16+CTL1,bltcon0(a0)	Instruct blitter its operation
+		move.w	#((TD_SECTOR/2)<<HSIZEBITS)+1,bltsize(a0)	Start blit
+		bra.s	BF_QuitBlit
+
+
+
+*-------------------------------------------------------*
+*
+*  Move a block from one place to another
+*
+
+BLITLF		set	ABC+ABNC+NABC+NABNC		D=B
+BLITUSE		set	SRCB+DEST			B is source and D destination
+SHIFTA		set	0<<ASHIFTSHIFT			Shift source A by one bit
+
+CTL0		set	SHIFTA+BLITUSE+BLITLF
+
+BF_BM10		bsr.s	BF_SetBlitMod
+		move.w	#CTL0,bltcon0(a0)
+		move.w	#0,bltcon1(a0)			No shift
+		move.l	EBN_P1(a1),bltbpt(a0)		Source into B
+		move.l	EBN_P2(a1),bltdpt(a0)		Destination into D
+		move.w	bn_blitsize(a1),bltsize(a0)	Start blit by writing size
+		bra.s	BF_QuitBlit
+
+*-------------------------------------------------------*
+*
+*  Compare two blocks (1)
+*
+*  We perform a XOR on both blocks.  The result must always be zero.  We do not
+*  store the result.  Therefore we use source C, which limits the operation to
+*  four ticks.  The next function checks the bltnzero bit in the dmaconr register.
+*
+
+;							   _ _
+BLITLF		set	ABNC+NABC			D=AC+AC
+BLITUSE		set	SRCA+SRCC
+SHIFTA		set	0<<ASHIFTSHIFT
+SHIFTB		set	0<<BSHIFTSHIFT
+
+CTL0		set	SHIFTA+BLITUSE+BLITLF
+CTL1		set	SHIFTB				Ascending, Area
+
+BF_CMP10	bsr	BF_SetBlitMod
+		move.l	#CTL0<<16+CTL1,bltcon0(a0)	Instruct blitter its operation
+		move.w	#$FFFF,bltbdat(a0)		Validate AND operation
+
+		move.l	EBN_P0(a1),bltapt(a0)		Original trackbuffer into A
+		move.l	EBN_P1(a1),bltcpt(a0)		Begin of same sector in verify buffer into C
+		move.w	bn_blitsize(a1),d0		Number of sectors of first block to compare
+		beq.s	BF_CMP202			Is zero, we go directly to the second compare
+		or.w	#((SE_SIZE/2)<<HSIZEBITS),d0	Merge sector size into blitsize word
+		move.w	d0,bltsize(a0)			Start blit
+
+		lea.l	BF_CMP20(pc),a0
+		move.l	a0,bn_function(a1)		Next function
+		moveq	#-1,d0
+		rts
+
+*-------------------------------------------------------*
+*
+*  Compare two blocks (2)
+*
+*  The second compare starts with a check of the first compare.  Then the second
+*  compare is passed to the bitter.
+*
+
+BF_CMP20	bsr.s	BF_TestZero			Test result of last compare
+		bmi.s	BF_End				Error, no need to continue..
+
+BF_CMP202	move.l	a4,-(a7)
+
+		move.w	_SPT,d0
+		move.l	(a7)+,a4
+		subq.w	#1,d0				Total number of sectors
+		sub.w	bn_blitsize(a1),d0		Subtract number of sectors already compared
+		beq.s	BF_End				All compared..
+		or.w	#((SE_SIZE/2)<<HSIZEBITS),d0	Merge sector size into blitsize word
+		move.l	EBN_P2(a1),bltcpt(a0)		Pointer to second block into C
+		move.w	d0,bltsize(a0)			Start blit
+		lea.l	BF_CMP30(pc),a0
+		move.l	a0,bn_function(a1)		Next function
+		moveq	#-1,d0
+		rts
+
+*-------------------------------------------------------*
+*
+*  End Compare
+*
+*  Check the result of the second compare and quit
+*
+
+BF_CMP30	bsr.s	BF_TestZero			Set return value of this compare
+		bra.s	BF_End				Continue QBlit end function
+
+BF_TestZero	move.w	dmaconr(a0),d0			Dma status word
+		btst	#DMAB_BLTNZERO,d0		Did blitter had once or more a non-zero result?
+		bne.s	10$				No..
+		moveq.l	#-1,d0				Yes, -1 means error
+		move.l	d0,EBN_P3(a1)			Set return value
+10$		rts
+
+*-------------------------------------------------------*
+*
+*  QBlit end function
+*
+*  Inform task all blitter operations are done and terminate.
+*
+
+BF_End		move.l	a6,-(a7)
+		move.l	EBN_Mask(a1),d0
+		move.l	EBN_Task(a1),a1
+		move.l	AbsExecBase.W,a6
+		LibCall	Signal				Signals the task we finished with the blitter
+		move.l	(a7)+,a6
+		moveq.l #0,d0				Return 0 to stop QBlit
+		rts
+
+		END

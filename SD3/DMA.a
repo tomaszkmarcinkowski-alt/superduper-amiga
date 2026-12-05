@@ -1,0 +1,250 @@
+		INCLUDE	"resources/disk.i"
+		INCLUDE	"hardware/cia.i"
+		INCLUDE	"hardware/custom.i"
+		INCLUDE	"hardware/dmabits.i"
+		INCLUDE	"hardware/intbits.i"
+		INCLUDE	"hardware/adkbits.i"
+		INCLUDE	"SD.i"
+
+
+		XREF	_custom
+		XREF	_ciab
+		XREF	_ciaa
+
+		SECTION text,CODE
+
+		XREF	_CopyTaskTimerWait
+
+		XDEF	_DMAWrite
+		XDEF	_DMARead
+		XDEF	_StopDMA
+		XDEF	_ClearInterrupts
+		XDEF	_GetCIAAPRA
+		XDEF	_StepHead
+		XDEF	_MotorOn
+		XDEF	_MotorOff
+
+
+*******************************************************************************
+*
+* _DMAWrite
+*
+* Starts a DMA write and exits. You must wait on the suitable signal.
+*
+* Input:	a0	buffer
+*		d0	length
+*		d1	CIA mask
+*		d2	ADKCON mask (31:16 set, 15:0 clear)
+*
+*******************************************************************************
+
+_DMAWrite	lea.l	_custom,a1
+		move.w	#DSKDMAOFF,dsklen(a1)			Off with disk DMA
+		move.w	d2,adkcon(a1)
+		swap.w	d2
+		move.w	d2,adkcon(a1)				This sets ADKCON
+		swap.w	d2
+		lea.l	_ciab,a1
+		or.b	#DSKSEL,ciaprb(a1)
+		bclr.b	#CIAB_DSKMOTOR,ciaprb(a1)
+		move.b	d1,ciaprb(a1)				Selects units
+		bsr.s	WaitSideSelect
+		lea.l	_custom,a1
+		move.l	a0,dskpt(a1)				Set transfer start
+		lsr.w	#1,d0
+		or.w	#DMAF_SETCLR!DSKWRITE,d0
+		move.w	#INTF_DSKBLK!INTF_DSKSYNC,intreq(a1)	Clear block interrupts
+		move.w	#INTF_SETCLR!INTF_DSKBLK,intena(a1)
+		move.w	d0,dsklen(a1)
+		move.w	d0,dsklen(a1)				Start DMA
+		rts
+
+******************************************************************************
+*
+* WaitSideSelect
+*
+* Waits for a side select (1ms). Preserves a0 and d0.
+*
+******************************************************************************
+
+WaitSideSelect	movem.l	a0/d0,-(a7)
+		move.l	#1000,d0
+		jsr	_CopyTaskTimerWait
+		movem.l	(a7)+,a0/d0
+		rts
+
+*******************************************************************************
+*
+* _DMARead
+*
+* Starts a DMA read and exits. You must wait on the suitable signal.
+* Comments in _DMAWrite applies also here.
+*
+* Input:	a0	buffer
+*		d0	length
+*		d1	CIA mask
+*		d2	ADKCON mask (31:16 set, 15:0 clear)
+*
+*******************************************************************************
+
+_DMARead		lea.l	_custom,a1
+		move.w	#DSKDMAOFF,dsklen(a1)
+		move.w	#SYNC,dsksync(a1)
+		move.w	d2,adkcon(a1)
+		swap.w	d2
+		move.w	d2,adkcon(a1)
+		swap.w	d2
+		lea.l	_ciab,a1
+		or.b	#DSKSEL,ciaprb(a1)
+		bclr.b	#CIAB_DSKMOTOR,ciaprb(a1)
+		move.b	d1,ciaprb(a1)
+		bsr.s	WaitSideSelect
+		lea.l	_custom,a1
+		move.l	a0,dskpt(a1)
+		lsr.w	#1,d0
+		or.w	#DMAF_SETCLR,d0
+		move.w	#INTF_DSKBLK,intreq(a1)
+		move.w	#INTF_SETCLR!INTF_DSKBLK,intena(a1)
+		move.w	d0,dsklen(a1)
+		move.w	d0,dsklen(a1)
+		move.w	#INTF_DSKSYNC,intreq(a1)
+		move.w	#INTF_SETCLR!INTF_DSKSYNC,intena(a1)
+		rts
+
+*******************************************************************************
+*
+* _GetCIAAPRA
+*
+* Get the CIAapra register of the given drive.
+*
+* Input:	d0	drive number
+*		d1	CIAF_DSKMOTOR if it has to be set
+*		d2	if TRUE, 14 CIA accesses generate a delay (useful for DSKCHANGE)
+*
+* Return:	d0	the corresponding value for CIAAPRA
+*
+*******************************************************************************
+
+_GetCIAAPRA	lea.l	_ciab,a0
+		lea.l	_ciaa,a1
+		or.b	#DSKSEL,ciaprb(a0)
+		btst	#CIAB_DSKMOTOR,d1
+		beq.s	GC_20
+		bset	#CIAB_DSKMOTOR,ciaprb(a0)
+		bra.s	GC_10
+GC_20		bclr.b	#CIAB_DSKMOTOR,ciaprb(a0)
+GC_10		addq.b	#CIAB_DSKSEL0,d0
+		bclr.b	d0,ciaprb(a0)				Selects our unit
+		tst.b	d2
+		beq.s	ReadIt
+		moveq	#13,d1
+LoseTime	move.b	ciapra(a1),d0
+		dbra	d1,LoseTime
+ReadIt		move.b	ciapra(a1),d0				Get CIAapra
+		or.b	#DSKSEL,ciaprb(a0)
+		rts
+
+*******************************************************************************
+*
+* _StopDMA
+*
+* Stops a DMA operation (generally a read) by starting a 0-length-read.
+*
+*******************************************************************************
+
+_StopDMA		lea.l	_custom,a0
+		move.w	#INTF_DSKBLK!INTF_DSKSYNC,intena(a0)	Off with Block & sync interrupts
+		move.w	#INTF_DSKBLK!INTF_DSKSYNC,intreq(a0)	Clear block interrupts
+		move.w	#$8000,dsklen(a0)
+		move.w	#$8000,dsklen(a0)			Starts a DMA null read
+		rts
+
+******************************************************************************
+*
+* _ClearInterrupts
+*
+* Disables DSKBLK and turns off disk DMA.
+*
+******************************************************************************
+
+_ClearInterrupts
+		lea.l	_custom,a0
+		move.w	#INTF_DSKBLK!INTF_DSKSYNC,intena(a0)	Off with Block & Sync interrupts
+		move.w	#INTF_DSKBLK!INTF_DSKSYNC,intreq(a0)	Clear block interrupts
+		move.w	#DSKDMAOFF,dsklen(a0)			Off with disk DMA
+		rts
+
+*******************************************************************************
+*
+* _StepHead
+*
+* Steps the head of the given unit
+*
+* Input:	d0	drive mask
+*		d1	additional flags (DSKDIREC or DSKMOTOR)
+*
+*******************************************************************************
+
+_StepHead	lea.l	_ciab,a0
+		or.b	#DSKSEL,ciaprb(a0)
+
+		btst	#CIAB_DSKMOTOR,d1
+		beq.s	SH_MotorLow
+		bset	#CIAB_DSKMOTOR,ciaprb(a0)
+		bra.s	SH_10
+SH_MotorLow	bclr	#CIAB_DSKMOTOR,ciaprb(a0)
+
+SH_10		addq.b	#CIAB_DSKSEL0,d0
+		bclr.b	d0,ciaprb(a0)
+
+		btst	#CIAB_DSKDIREC,d1
+		beq.s	SH_DirecLow
+		bset	#CIAB_DSKDIREC,ciaprb(a0)
+		bra.s	SH_20
+SH_DirecLow	bclr	#CIAB_DSKDIREC,ciaprb(a0)
+
+SH_20		bclr.b	#CIAB_DSKSTEP,ciaprb(a0)
+		bset.b	#CIAB_DSKSTEP,ciaprb(a0)	Step the heads
+		or.b	#DSKSEL,ciaprb(a0)
+		rts
+
+*******************************************************************************
+*
+* _MotorOn
+*
+* Turns on the given motors.
+*
+* Input:	d0	drive mask
+*
+*******************************************************************************
+
+_MotorOn		lea.l	_ciab,a0
+		or.b	#DSKSEL,ciaprb(a0)
+		bclr.b	#CIAB_DSKMOTOR,ciaprb(a0)	No select, but motor signal is active now
+		and.b	#$F,d0			Only four drives
+		lsl.b	#CIAB_DSKSEL0,d0
+		not.b	d0
+		and.b	d0,ciaprb(a0)
+		rts
+
+*******************************************************************************
+*
+* _MotorOff
+*
+* Turns off the given motors.
+*
+* Input:	d0	drive mask
+*
+*******************************************************************************
+
+_MotorOff	lea.l	_ciab,a0
+		or.b	#DSKSEL,ciaprb(a0)			No select
+		bset.b	#CIAB_DSKMOTOR,ciaprb(a0)		motor signal is inactive now
+		and.b	#$F,d0					Only four drives
+		lsl.b	#CIAB_DSKSEL0,d0
+		not.b	d0
+		and.b	d0,ciaprb(a0)
+		or.b	#DSKSEL,ciaprb(a0)			No select
+		rts
+
+		END

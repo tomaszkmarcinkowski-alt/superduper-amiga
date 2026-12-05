@@ -1,0 +1,44 @@
+#include <proto/intuition.h>
+#include <proto/exec.h>
+#include <proto/graphics.h>
+#include <proto/dos.h>
+#include <proto/rexxsyslib.h>
+#include <proto/timer.h>
+#include <proto/gadtools.h>
+#include <proto/icon.h>
+#include <proto/utility.h>
+#include <string.h>
+#include <exec/memory.h>
+#include <exec/io.h>
+#include <exec/alerts.h>
+#include <exec/interrupts.h>
+#include <devices/trackdisk.h>
+#include <devices/timer.h>
+#include <hardware/blit.h>
+#include <hardware/custom.h>
+#include <hardware/cia.h>
+#include <hardware/intbits.h>
+#include <hardware/dmabits.h>
+#include <hardware/adkbits.h>
+#include <libraries/dos.h>
+#include <libraries/dosextens.h>
+#include <libraries/gadtools.h>
+#include <ctype.h>
+#include <clib/alib_protos.h>
+#define setmem(dst, len, value) memset((dst), (value), (len))
+#define min(a,b) ((a) < (b) ? (a) : (b))
+#define max(a,b) ((a) > (b) ? (a) : (b))
+#include <math.h>
+#include <stdlib.h>
+#include <graphics/clip.h>
+#include <graphics/gfxbase.h>
+#include <resources/disk.h>
+#include <rexx/storage.h>
+#include <rexx/errors.h>
+#include <rexx/rxslib.h>
+#include <rexx/rexxio.h>
+#include <clib/disk_protos.h>
+#include <proto/disk.h>
+#include <workbench/startup.h>
+#include <dos/dostags.h>
+#include <intuition/gadgetclass.h>
