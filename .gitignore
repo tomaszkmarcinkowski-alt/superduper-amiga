@@ -1,0 +1,5 @@
+/gcc-build/
+/deps/
+/dist/
+*.o
+*.d
