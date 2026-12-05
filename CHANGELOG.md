@@ -1,0 +1,40 @@
+# Changelog
+
+## 3.50 Test 1 (AmigaOS version 37.50)
+
+### Added
+
+- **Enable ADF** in Options. The DF3 slot becomes a file endpoint while enabled;
+  DF0–DF2 remain drive slots. The opposite ADF endpoint is blocked, so no
+  ADF-to-ADF copy can be started.
+- AmigaOS ASL open/save requester for the ADF endpoint, launched from **Copy**.
+  Reads and writes use standard 880 KiB DD images.
+- ADF export stages a complete image before installing it and attempts to
+  restore any previous file if final replacement fails. Drive transfers check
+  geometry, media presence and write protection; **Verify** reads back target
+  tracks when enabled.
+- Options: **?** next to **Filename** for the separate HD Buffer path, **?** next
+  to Virtual Disk **Name** for a `.device` in `DEVS:`, and **− / +** next to numeric
+  controls. The device chooser keeps only the registered device basename.
+- Options shortcuts: **F** for Enable ADF, **E** for PrintErrors, and **C** for
+  IncName. Main-window shortcuts were not reassigned.
+
+### Changed
+
+- Options uses font measurements for the layout and opens at a fixed size
+  chosen for the current interface font. Manual resizing is disabled.
+- The MC68000 build uses Amiga GCC and vasm rather than requiring SAS/C. The
+  original 68000 disk/interrupt assembly is retained, with a GCC-compatible
+  calling convention and startup path.
+
+### Scope
+
+ADF operations are a GUI-only copy mode for whole DD disks (cylinders 0–79).
+No HD, extended/raw-track or copy-protected ADF, image-to-image mode, or ADF
+automation through ARexx is offered. XPK remains a separate optional runtime
+dependency for the relevant legacy features, not an ADF requirement.
+
+## 3.13 and earlier
+
+See the [original changes](docs/Upstream-Changes.txt) and
+[original README](docs/Upstream-README.txt).
