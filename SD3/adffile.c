@@ -79,12 +79,13 @@ static int installOutput(void)
     return 1;
 }
 
-void AdfFinish(int commit)
+void AdfFinish(int disposition)
 {
     if(handle && !Close(handle))StoreError=ERR_IO;
     handle=0;
     if(writing && staged) {
-        if(commit && !StoreError && (nextTrack!=ADF_TRACKS || !installOutput()))StoreError=ERR_IO;
+        if(disposition==ADF_COMMIT && !StoreError &&
+           (nextTrack!=ADF_TRACKS || !installOutput()))StoreError=ERR_IO;
         DeleteFile(image);
         DeleteFile(directory);
     }

@@ -676,14 +676,16 @@ unsigned short GapLength(unsigned char *Buf) {
 	here, we're using the blitter, so you have to call from the copy task.
 	We return 0 if everything is OK, 1 on error. */
 
-signed char StoreTrack(unsigned char *p, unsigned char Unit, unsigned short Track) {
+static signed char DecodeTrackTo(unsigned char *p, unsigned char Unit, unsigned short Track,
+                                 unsigned char *linear) {
 
 	register unsigned char i;
 	unsigned char Sec, NumSec;
 	signed char Result = 0;
+	ULONG seen = 0;
 
 	if (Track>159) return(1);
-	if (Track == 0) DosMark = 0;
+	if (!linear && Track == 0) DosMark = 0;
 
 	p += FindOffset(p);
 	NumSec = (unsigned char)(DecodeLong(p+SE_Header));
@@ -703,7 +705,7 @@ signed char StoreTrack(unsigned char *p, unsigned char Unit, unsigned short Trac
 				p += FindOffset(p);
 			}
 			Sec = (unsigned char)(DecodeLong(p+SE_Header)>>8);
-			if (Sec>=SPT) {
+			if (Sec>=SPT || (linear && (seen & MASK(Sec)))) {
 				PrintError(ReadID, Unit, Track, WrongSecNumber);
 				Result = 1;
 			}
@@ -714,7 +716,13 @@ signed char StoreTrack(unsigned char *p, unsigned char Unit, unsigned short Trac
 				}
 				DecodeSector(p+SE_Data, &EBN);
 
-				BlockPointers[(Track/2)%2][(Track%2)*SPT+Sec] = p+SE_Data+TD_SECTOR;
+				if (linear) {
+                    seen |= MASK(Sec);
+                    memcpy(linear+Sec*TD_SECTOR, p+SE_Data+TD_SECTOR, TD_SECTOR);
+                    p += BLOCKSIZE;
+                    continue;
+                }
+                BlockPointers[(Track/2)%2][(Track%2)*SPT+Sec] = p+SE_Data+TD_SECTOR;
 
 				if (Track == 0 && Sec == 0) DosMark = *((ULONG *)(p+SE_Data+TD_SECTOR));
 				if (Track == 80 && Sec == 0) {
@@ -734,9 +742,19 @@ signed char StoreTrack(unsigned char *p, unsigned char Unit, unsigned short Trac
 }
 
 
+signed char StoreTrack(unsigned char *p, unsigned char unit, unsigned short track) {
+    return DecodeTrackTo(p,unit,track,NULL);
+}
+
+signed char StoreADFTrack(unsigned char *p, unsigned char unit, unsigned short track,
+                          unsigned char *linear) {
+    return DecodeTrackTo(p,unit,track,linear);
+}
+
 /* We take a track from the RAM buffer and we create a MFM one */
 
-signed char RetrieveTrack(unsigned short Track, unsigned char *Buf) {
+static signed char EncodeBufferedTrack(unsigned short Track, unsigned char *Buf,
+                                       const unsigned char *linear) {
 
 	register unsigned char i;
 	register unsigned char *p;
@@ -748,7 +766,8 @@ signed char RetrieveTrack(unsigned short Track, unsigned char *Buf) {
 		SetBufferStart(p);
 		EncodeLong(0xFF000000UL | (ULONG)Track<<16 | i<<8 | SPT-i, p+SE_Header);
 		setmem(p+SE_Label, TD_LABELSIZE*2, 0xAA);
-		if (Track == 0 && i == 0 && (Buffer != RAM_BUFFER)) DosMark = *((ULONG *)(p+SE_Data+TD_SECTOR));
+		if (linear) memcpy(p+SE_Data+TD_SECTOR,linear+i*TD_SECTOR,TD_SECTOR);
+		else if (Track == 0 && i == 0 && (Buffer != RAM_BUFFER)) DosMark = *((ULONG *)(p+SE_Data+TD_SECTOR));
 		EncodeSector(p+SE_Data, &EBN);
 		EncodeLong(CheckSum(p+SE_Header, (TD_LABELSIZE+4)/2), p+SE_SumL);
 		EncodeLong(CheckSum(p+SE_Data, (TD_SECTOR)/2), p+SE_SumD);
@@ -757,6 +776,15 @@ signed char RetrieveTrack(unsigned short Track, unsigned char *Buf) {
 	DMACheck[Track%8] = CheckTrack(Buf, SPT*BLOCKSIZE);
 	SetBufferBorders(Buf);
 	return(0);
+}
+
+signed char RetrieveTrack(unsigned short track, unsigned char *buffer) {
+    return EncodeBufferedTrack(track,buffer,NULL);
+}
+
+signed char RetrieveADFTrack(unsigned short track, unsigned char *buffer,
+                             const unsigned char *linear) {
+    return EncodeBufferedTrack(track,buffer,linear);
 }
 
 /* We create a brand new track */

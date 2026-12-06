@@ -27,6 +27,36 @@ unavailable, the ordinary modes still work; ADF Image is shown but disabled and 
 Virtual Disk Name browse button is disabled. The device name can still be
 typed manually.
 
+## Progress, retries, and unreadable tracks
+
+ADF uses SuperDuper's original disk.resource acquisition, raw DMA
+`StartRead` / `StartWrite` and MFM sector codecs, not the
+`trackdisk.device` read/format path. The file adapter converts between
+logical ADF sectors and the same buffers as the buffered copy modes.
+Verify uses the original MFM track comparison after a separate read.
+Only selected floppy filesystems are inhibited during ADF I/O. Open
+the file requester before reserving drives and keep the ADF on a
+different volume from the disk being copied. Do not remove or exchange
+media during the operation.
+
+The Info window shows the track grid for the source on export and for each
+active destination on import. Recoverable track errors follow the configured
+retry count; after the last attempt the failed track is marked, copying
+continues on other tracks and drives, and the error summary appears at the end.
+The existing **Print Errors** option also applies to ADF track errors.
+
+An export that reaches the end despite unreadable source tracks writes zeroes
+for those tracks and installs the resulting image at the requested ADF path.
+The final requester says “There were errors.”, just like Disk2Disk. See Info
+for the affected tracks. SuperDuper does not create
+a second output file. Use a new filename if you want to keep an existing ADF
+alongside this salvage. If the operation is stopped or source access, output
+write, or final replacement fails, no new ADF is installed; staging protects
+the previous output. In an import, a failed track may be unchanged or partially
+written; do not treat a disk with reported errors as an exact copy. A media
+change or write protection excludes that destination if other destinations
+can continue.
+
 ## Older configuration files and ARexx
 
 The Options **Filename** field controlled the old HD Buffer. It is no longer
@@ -94,3 +124,50 @@ Local candidate `08d585e`, MC68000 executable 87,204 bytes
   `006ea7230c103f97d4a61f4fcb6fae859531770fac37d4ff2cd2738e4a40c28f`.
 - Real hardware, especially physical HD drives, and AmigaOS 2.x were not
   run. These results do not retroactively qualify the public 3.50 Test 2.
+
+## Development QA: ADF progress and track errors
+
+Host tests and the MC68000 build passed. Tests include retries for read,
+write and verify, continuation after exhausted retries, independent
+destinations, cancellation during retry, and preservation of existing
+output on Stop, output-close or final replacement failure. The completed
+salvage writes the chosen ADF path with no extra output file.
+
+WinUAE / AmigaOS 3.2, two emulated DD drives, 800% floppy speed: the
+unmodified candidate showed live per-drive progress in Info for export
+from DF0 and import into DF1. The source, exported ADF and imported
+disk matched all 901,120 bytes. Reference SHA-256:
+`006ea7230c103f97d4a61f4fcb6fae859531770fac37d4ff2cd2738e4a40c28f`.
+Executable SHA-256:
+`5a7226af2df73ff1acf9d4a08b8d0d76c9a106f1a74e1aa107c028c947993636`.
+
+In a separate instrumented executable of the earlier development build,
+an injected read error left only track 7 zero-filled. That build saved
+`partial.adf`; the current selected-path behavior is covered by host tests. On import to an initially blank disk, an injected
+format failure left only track 11 different; later tracks matched the
+reference. An injected read error was also active for verify on track 7.
+Both operations reached the end and showed an error summary. Neither
+real hardware nor AmigaOS 2.x was exercised for this change.
+
+## Development QA: shared raw DMA/MFM backend
+
+Candidate `c45fe68`, MC68000 executable SHA-256
+`589ed6c65ceba953fd95bcd200cb8feef71e1556d51463dbdacb81d42fbc74c0`.
+Host tests exercise the ADF transfer loop and actual bridge call ordering
+against mocked media, including cancellation, media change and write
+protection before DMA, retries, geometry mismatch, and staged output.
+
+WinUAE / AmigaOS 3.2, A600/ECS, 68020, 100% floppy speed, configured
+Cycle Exact: both DD directions completed and showed drive progress in Info.
+Export wrote a 901,120-byte ADF under the selected filename, with a warning
+and zero-filled tracks 7, 32, 100 and 109. All other tracks matched the
+reference, and the read-only source was unchanged. Import from the original
+reference into a blank disposable disk matched all 901,120 bytes, SHA-256
+`006ea7230c103f97d4a61f4fcb6fae859531770fac37d4ff2cd2738e4a40c28f`.
+This does not qualify clean DD export, native HD, AmigaOS 2.x or real hardware.
+
+The user subsequently reported that the shared-DMA test build worked on
+physical Amiga hardware. No density, hardware model or byte comparison was
+reported, so this is not a full hardware test matrix. The following
+candidate aligns ADF requester text with the original copy modes without
+changing the DMA, data, or salvage behavior.

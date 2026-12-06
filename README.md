@@ -5,13 +5,13 @@ continuation starts at **3.50** and adds standard ADF transfers and a more
 usable Options window. The Amiga executable is called `SD`; AmigaDOS Version
 reports `37.50`.
 
-**3.50 Test 3 is a prerelease.** Use disposable floppy images in WinUAE first.
+**3.50 Test 4 is a prerelease.** Use disposable floppy images in WinUAE first.
 Writing to a floppy replaces its contents. Keep originals write-protected and
 back up an existing ADF before replacing it.
 
 ## Screenshots
 
-**3.50 Test 3, main window:** **ADF Image** is selected in the **Mode** panel;
+**Main window (Test 3 screenshot; layout unchanged in Test 4):** **ADF Image** is selected in the **Mode** panel;
 DF0–DF3 remain physical drive slots.
 
 ![SuperDuper 3.50 Test 3 with ADF Image selected in the Mode panel](docs/superduper-test3-main-adf-image.png)
@@ -26,8 +26,7 @@ Without ASL, the fourth choice remains visible but disabled:
 
 ## Get started
 
-1. Download the `SuperDuper-3.50-test.3-m68k.zip` asset from
-   [Releases](../../releases) and extract it to a new drawer.
+1. Download [SuperDuper-3.50-test.4-m68k.zip](https://github.com/tomaszkmarcinkowski-alt/superduper-amiga/releases/download/v3.50-test.4/SuperDuper-3.50-test.4-m68k.zip) and extract it to a new drawer.
 2. Keep `SD` and `SD.info` together. Double-click `SD` in Workbench or run it
    from the AmigaDOS Shell.
 3. Choose **ADF Image** in **Mode**. Select one source drive to export or
@@ -39,14 +38,21 @@ Without ASL, the fourth choice remains visible but disabled:
 
 ## Compatibility and testing
 
-Standard DD and HD ADF Image round-trips passed in WinUAE. Classic **Disk2Disk**
-showed retries and reported verification errors. The same warning appeared in
-SuperDuper 3.13, which points to a possible interaction with WinUAE’s floppy
-timing or drive emulation, but does not establish the cause. The formatted DD
-copies from Test 3 and Test 2 matched the source byte-for-byte despite the
-warning. The cycle-exact 3.13 run also matched the source, but Verify still
-reported errors. Testing on a physical Amiga is still pending. See the
-[Disk2Disk control results](docs/TESTING.md#conventional-disk2disk-control).
+Test 4 uses the original SuperDuper drive I/O (raw DMA and MFM) for
+both ADF directions instead of the Test 3 `trackdisk.device` transfer
+path. **Info** shows per-drive progress and retries. The final track-error
+requester is the same as for Disk2Disk: **There were errors.** An export
+that reaches the end despite unreadable tracks saves the chosen ADF with
+those tracks filled with zeroes.
+
+In WinUAE, the Test 4 development build imported DD byte-for-byte, but
+its export encountered four unreadable tracks. A physical-Amiga smoke
+test was reported successful for that development build; it was not a
+full DD/HD or byte-for-byte test matrix. Test 3's previous ADF backend
+passed DD/HD emulator round-trips. Classic Disk2Disk can report
+verification errors in WinUAE, including in the original 3.13; the
+cause remains unconfirmed. See the [Test 4 release notes](docs/RELEASE-3.50-TEST.4.md)
+and [Disk2Disk control results](docs/TESTING.md#conventional-disk2disk-control).
 
 See the [3.50 user guide](docs/USER-GUIDE.md) for all new controls, the supported
 ADF format, and known limitations; the [test matrix](docs/TESTING.md) separates
