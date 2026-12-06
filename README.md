@@ -5,31 +5,38 @@ continuation starts at **3.50** and adds standard ADF transfers and a more
 usable Options window. The Amiga executable is called `SD`; AmigaDOS Version
 reports `37.50`.
 
-**3.50 Test 2 is a prerelease.** Use disposable floppy images in WinUAE first.
+**3.50 Test 3 is a prerelease.** Use disposable floppy images in WinUAE first.
 Writing to a floppy replaces its contents. Keep originals write-protected and
 back up an existing ADF before replacing it.
 
+> **Test 3 status:** Standard DD/HD ADF round-trips passed in WinUAE. Classic Disk2Disk reported verification errors in Test 3, Test 2 and the original 3.13. [See the results and physical-Amiga check](docs/RELEASE-3.50-TEST.3.md#known-limit-classic-disk2disk).
+
 ## Screenshots
 
-Main window with **Enable ADF** active:
+Main window in **ADF Image** mode:
 
-![SuperDuper main window with ADF enabled](docs/superduper-main-adf.png)
+![SuperDuper main window in ADF Image mode](docs/superduper-main-adf.png)
 
 The **Options** window:
 
 ![SuperDuper Options window](docs/superduper-options.png)
 
+Without ASL, the fourth choice remains visible but disabled:
+
+![SuperDuper with unavailable ADF Image mode](docs/superduper-no-asl.png)
+
 ## Get started
 
-1. Download the `SuperDuper-3.50-test.2-m68k.zip` asset from
+1. Download the `SuperDuper-3.50-test.3-m68k.zip` asset from
    [Releases](../../releases) and extract it to a new drawer.
 2. Keep `SD` and `SD.info` together. Double-click `SD` in Workbench or run it
    from the AmigaDOS Shell.
-3. For ADF, open **Options**, enable **Enable ADF**, select the source and
-   destination, then click **Copy**. SuperDuper opens the AmigaOS file requester
-   at that point. With ADF disabled, the **DF3** slot uses the physical drive.
-   If `asl.library` V37 or newer is unavailable, ADF and both Options **?**
-   buttons are disabled; regular floppy operations and manual entry still work.
+3. Choose **ADF Image** in **Mode**. Select one source drive to export or
+   one or more destination drives to import, then click **Copy**. DF0–DF3
+   always refer to real floppy drives. Standard Amiga DD (880 KiB) and
+   HD (1760 KiB) ADFs are supported. Without `asl.library` V37 or newer,
+   **ADF Image** is displayed but unavailable and the Virtual Disk browse button is
+   disabled; ordinary floppy copying and manual device-name entry still work.
 
 See the [3.50 user guide](docs/USER-GUIDE.md) for all new controls, the supported
 ADF format, and known limitations; the [test matrix](docs/TESTING.md) separates

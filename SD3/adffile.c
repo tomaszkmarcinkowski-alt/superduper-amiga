@@ -3,7 +3,6 @@
 
 /* There is at most one ADF endpoint in an operation. Isolated staging keeps an
  * existing image intact on interruption or output errors. */
-#define ADF_TRACK_BYTES (ADF_SECTORS*ADF_SECTOR_BYTES)
 static BPTR handle;
 static unsigned nextTrack;
 static unsigned char writing, staged;
@@ -36,23 +35,23 @@ int AdfOpenOutput(unsigned char *path)
     return handle?0:ERR_IO;
 }
 
-int AdfOpenInput(unsigned char *path)
+int AdfOpenInput(unsigned char *path,unsigned *sectors)
 {
     handle=Open(path,MODE_OLDFILE);
     if(!handle)return ERR_CANTOPENFILE;
     if(Seek(handle,0,OFFSET_END)<0 ||
-       !adf_dd_size(Seek(handle,0,OFFSET_BEGINNING)))return ERR_WRONGTYPE;
+       !(*sectors=adf_sectors_from_size(Seek(handle,0,OFFSET_BEGINNING))))return ERR_WRONGTYPE;
     return 0;
 }
 
-int AdfReadLinear(unsigned char *b)
+int AdfReadLinear(unsigned char *b,unsigned bytes)
 {
-    return Read(handle,b,ADF_TRACK_BYTES)==ADF_TRACK_BYTES?0:ERR_IO;
+    return Read(handle,b,bytes)==(long)bytes?0:ERR_IO;
 }
 
-int AdfWriteLinear(unsigned char *b)
+int AdfWriteLinear(unsigned char *b,unsigned bytes)
 {
-    if(Write(handle,b,ADF_TRACK_BYTES)!=ADF_TRACK_BYTES)return ERR_IO;
+    if(Write(handle,b,bytes)!=(long)bytes)return ERR_IO;
     ++nextTrack;
     return 0;
 }
@@ -85,7 +84,7 @@ void AdfFinish(int commit)
     if(handle && !Close(handle))StoreError=ERR_IO;
     handle=0;
     if(writing && staged) {
-        if(commit && !StoreError && (nextTrack!=160 || !installOutput()))StoreError=ERR_IO;
+        if(commit && !StoreError && (nextTrack!=ADF_TRACKS || !installOutput()))StoreError=ERR_IO;
         DeleteFile(image);
         DeleteFile(directory);
     }

@@ -23,7 +23,7 @@ cc -std=c89 -Wall -Wextra -Werror -Wno-pointer-sign -I. "$base/host/test_ui.c" -
     sed -n '/^char GadgetKey\[\]/p; /^short Op2Gadget(/,/^}/p' "$base/SD3/Window.c"
     cat <<'TEST'
 int main(void) {
-    assert(Op2Gadget('F', WIN_OPTIONS) == OPT_ENABLE_ADF);
+    assert(Op2Gadget('F', WIN_OPTIONS) == -1);
     assert(Op2Gadget('E', WIN_OPTIONS) == PRINTERRORS);
     assert(Op2Gadget('C', WIN_OPTIONS) == INCNAME);
     assert(Op2Gadget('F', WIN_MAIN) == FORMAT);
@@ -72,6 +72,9 @@ static void check_layout(int x,int y,struct OptLayout *initial) {
 }
 int main(void) {
     struct OptLayout small,large;
+    assert(DriveLabelX(400,444,24)==410);
+    assert(DriveLabelX(400,444,19)==412);
+    assert(DriveLabelX(441,495,22)==457);
     check_layout(8,8,&small);
     check_layout(10,12,&large);
     assert(large.minW > small.minW && large.minH > small.minH);
@@ -82,3 +85,36 @@ TEST
 } > layout.c
 cc -std=c89 -Wall -Wextra -Werror layout.c -o layout
 ./layout
+{
+    cat <<'TEST'
+#include <assert.h>
+static int Copying, Dest, Source=-1, ADFMode, click;
+#define DF0S 0
+#define MASK(i) (1UL<<(i))
+static int CheckClick(void) { return click; }
+TEST
+    sed -n '/^static int HasADFEndpoints(/,/^}/p; /^static unsigned long ADFDriveChoices(/,/^}/p' "$base/SD3/SD.c"
+    sed -n '/^static int WantsDiskClick(/,/^}/p' "$base/SD3/SD.c"
+    cat <<'TEST'
+int main(void) {
+    assert(!HasADFEndpoints() && ADFDriveChoices()==255);
+    Source=3;assert(HasADFEndpoints() && ADFDriveChoices()==8);
+    Source=-1;Dest=6;assert(HasADFEndpoints() && ADFDriveChoices()==240);
+    Dest=0;click=1;
+    assert(!WantsDiskClick());
+    Source=0;
+    assert(WantsDiskClick());
+    ADFMode=1; Dest=8;
+    assert(!WantsDiskClick());
+    ADFMode=0; Copying=1;
+    assert(!WantsDiskClick());
+    Copying=0; click=0;
+    assert(!WantsDiskClick());
+    click=1; Source=-1;
+    assert(WantsDiskClick());
+    return 0;
+}
+TEST
+} > clickloop.c
+cc -std=c89 -Wall -Wextra -Werror clickloop.c -o clickloop
+./clickloop

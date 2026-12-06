@@ -120,7 +120,7 @@ static unsigned char CIA,					/* For holding CIA registers values */
 							MultipleRootBlocks,	/* Do we have multiple root blocks? (e.g., for date adaption) */
 							Stopped;				/* Set by the copy task if the copy operation was stopped */
 
-unsigned char ADFEnabled;
+static unsigned char ADFMode, LegacyModeRejected;
 static unsigned char ADFJob, ADFPath[256];
 static unsigned char volatile Done;		/* Set this to one when everything is over */
 
@@ -200,7 +200,7 @@ void FlushVars(void) {}
 void SaveFlagConfig(BPTR h) {
 
 	int i;
-    unsigned char physicalDest=Dest & (ADFEnabled?7u:15u);
+    unsigned char physicalDest=ADFMode?0:Dest;
 
 	FPrintf(h, REQUESTERS_COMMAND" %s\n", Requesters ? "On" : "Off");
 	FPrintf(h, RECALIBRATECHECK_COMMAND" %s\n", RecalibrateCheck ? "On" : "Off");
@@ -213,12 +213,12 @@ void SaveFlagConfig(BPTR h) {
 	else FPrintf(h, DESTINATION_COMMAND" Off");
 	FPrintf(h, "\n");
 
-	if (Source>-1 && !(ADFEnabled && Source==3)) FPrintf(h, SOURCE_COMMAND" %ld\n", (ULONG)Source);
+	if (Source>-1 && !ADFMode) FPrintf(h, SOURCE_COMMAND" %ld\n", (ULONG)Source);
 	else FPrintf(h, SOURCE_COMMAND" Off\n");
 
 	FPrintf(h, COPYMODE_COMMAND" %s\n", Buffer == 0 ? "Disk2Disk" :
 													(Buffer == RAM_BUFFER ? "Buffer" :
-													(Buffer == HD_BUFFER ? "HDBuffer" : "VDBuffer")));
+													"VDBuffer"));
 }
 
 
@@ -231,48 +231,48 @@ static void ResetAuto(void) {
 
 /* Here we stop all motor we are using */
 
-unsigned char ADFControlsBusy(void) {
-    return Copying!=0;
+unsigned char ADFModeAvailable(void) {
+    return GUI && ASLAvailable();
 }
 
-static int ADFSelected(void) {
-    return ADFEnabled && (Source==3 || (Dest&MASK(3)));
+static unsigned char CurrentMode(void) {
+    return ADFMode ? ADF_MODE_INDEX : Buffer==VDISK_BUFFER ? VDISK_MODE_INDEX : Buffer;
 }
 
-unsigned char ADFSlotBlocked(unsigned short id) {
-    return ADFEnabled && ((id==DF3S && (Dest&MASK(3))) ||
-                          (id==DF3D && Source==3));
+static int HasADFEndpoints(void) {
+    return Source>=0 ? !Dest : Dest!=0;
+}
+
+static unsigned long ADFDriveChoices(void) {
+    if(Source>=0) return MASK(DF0S+Source);
+    if(Dest) return 0xf0UL;
+    return 0xffUL;
 }
 
 static void UpdateChoiceMask(void) {
-    CurrentMask=(GadgetMask | (ADFEnabled?(MASK(DF3S)|MASK(DF3D)):0)) & TypeMask[Buffer];
-    if(ADFSelected()) {
-        CurrentMask|=MASK(COPY);
-        CurrentMask&=~(MASK(READ)|MASK(WRITE)|MASK(CHECK)|MASK(FORMAT));
+    CurrentMask=GadgetMask & TypeMask[Buffer];
+    if(ADFMode) {
+        CurrentMask&=~((0xffUL & ~ADFDriveChoices())|MASK(READ)|MASK(WRITE)|MASK(CHECK)|MASK(FORMAT));
+        if(HasADFEndpoints()) CurrentMask|=MASK(COPY);
+        else CurrentMask&=~MASK(COPY);
     }
-    if(ADFSlotBlocked(DF3S)) CurrentMask&=~MASK(DF3S);
-    if(ADFSlotBlocked(DF3D)) CurrentMask&=~MASK(DF3D);
     EnableGadgets(CurrentMask);
 }
 
 /* ADF uses trackdisk rather than these legacy disk.resource acquisitions. */
 static void LockDiskChoices(void) {
-    if(ADFSelected() || (!Dest && Source<0))DropUnits();
+    if(ADFMode || (!Dest && Source<0))DropUnits();
     else if(!GrabUnits(PresentDisks)) {
         Source=-1; Dest=0; DeselectDiskGadgets();
     }
 }
 
-void SetADFEnabled(unsigned char enabled) {
-    enabled=!!enabled && ASLAvailable();
-    if(Copying || ADFEnabled==enabled)return;
-    if(Source==3) {Source=-1; SelectGadget(DF3S,FALSE);}
-    if(Dest&MASK(3)) {Dest&=~MASK(3); SelectGadget(DF3D,FALSE);}
-    ADFEnabled=enabled;
-    LockDiskChoices();
+static void ClearModeDriveChoices(void) {
+    Source=-1;
+    Dest=0;
+    DeselectDiskGadgets();
+    DropUnits();
     ResetAuto();
-    UpdateChoiceMask();
-    if(WindowPointer(WIN_MAIN))RebuildMainDriveChoices();
 }
 
 static void StopMotorsInUse(void) {
@@ -330,7 +330,7 @@ static void AfterCopy(void) {
 			Acknowledge(CantMixFloppyTypes);
 			break;
         case ERR_ADFNOMEDIA: Acknowledge("Insert a disk before copying an ADF."); break;
-        case ERR_ADFSIZE: Acknowledge("ADF requires a standard 880 KiB DD image or disk."); break;
+        case ERR_ADFSIZE: Acknowledge("Select matching 880 KiB DD or 1760 KiB HD media."); break;
         case ERR_ADFPROTECTED: Acknowledge("ADF destination disk is write protected."); break;
         case ERR_ADFDISKREAD: Acknowledge("Could not read the ADF source disk."); break;
         case ERR_ADFDISKWRITE: Acknowledge("Could not write the ADF destination disk."); break;
@@ -399,6 +399,20 @@ static void GetBuffer(unsigned char Type) {
 	BufferIsDos = Copies = ValidBuffer = 0;
 	WriteCopies();
 	ResetAuto();
+}
+
+static void SelectCopyMode(unsigned char mode) {
+    unsigned char adf = mode==ADF_IMAGE_MODE;
+    if(Copying || (adf ? !ADFModeAvailable() : mode>=BUFFER_COUNT)) {
+        SetCopyMode(CurrentMode());
+        return;
+    }
+    if(adf!=ADFMode) ClearModeDriveChoices();
+    ADFMode=adf;
+    LegacyModeRejected=FALSE;
+    GetBuffer(adf ? NO_BUFFER : mode);
+    SetCopyMode(CurrentMode());
+    UpdateChoiceMask();
 }
 
 /* Here we draw the dragbar, basing on the track number, and we update
@@ -604,19 +618,17 @@ static void ShowADFProgress(unsigned track) {
 }
 
 static unsigned char StartADF(void) {
-    if(!GUI || RexxMsg || AutoFlag || Copying)return 1;
-    if(Source<0) {Acknowledge(NoSourceMsg); return 3;}
-    if(!Dest) {Acknowledge(NoDestMsg); return 3;}
-    if(INDEST(Source)) {Acknowledge(CantOverlapMsg); return 3;}
+    if(!ADFModeAvailable() || RexxMsg || AutoFlag || Copying)return 1;
+    if(!HasADFEndpoints()) {Acknowledge("Select a source or destination drive for ADF Image."); return 3;}
     if(GetSCyl()!=0 || GetECyl()!=79) {
         Acknowledge("ADF copy requires cylinders 0-79.");
         return 7;
     }
     DropUnits();
-    if(!ChooseADF(ADFPath,Source!=3))return 1;
+    if(!ChooseADF(ADFPath,Source>=0))return 1;
     memset(Errors,0,sizeof(Errors));
     memset(Retries,0,sizeof(Retries));
-    ActualSource=Source==3 ? 4 : Source;
+    ActualSource=Source<0 ? 4 : Source;
     ActualDest=Dest;
     ADFJob=TRUE;
     Copying=COPY;
@@ -635,7 +647,7 @@ static unsigned char SwitchActions(short GN) {
 	ULONG Type;
 
 	if (Copying) return(1);
-    if(ADFSelected()) return GN==COPY ? StartADF() : 1;
+    if(ADFMode) return GN==COPY ? StartADF() : 1;
 	ResetAuto();
 
 	if ((i = GetSCyl()*2) != ST) WipeProgress(0);
@@ -1143,6 +1155,13 @@ void __saveds CopyTask(void) {
  */
 
 
+/* ADF endpoints do not use the legacy media-click timer. A completed
+ * posted request can stay queued during ADF mode, so neither the handler
+ * nor the repeat predicate should treat it as pending work in that mode. */
+static int WantsDiskClick(void) {
+    return !Copying && !ADFMode && (Dest || Source>=0) && CheckClick();
+}
+
 LONG main(void) {
 
 	register unsigned short i;
@@ -1231,29 +1250,27 @@ LONG main(void) {
 				AfterCopy();
 			}
 
-			if (!Copying && CheckClick()) {
-				if (!ADFSelected() && (Dest || Source>=0)) {
-					RemoveClick();
-					for(i=0; i<4; i++)
-						if (INMASK(i,PresentDisks)) {
-							if (GetCIAAPRA(i, CIAF_DSKMOTOR, TRUE) & CIAF_DSKCHANGE) {
-								DisksIn |= MASK(i);
-							}
-							else {
-								if (DisksIn & MASK(i)) {
-									TimerWait(100000);
-									RecalibrateHead(i);
-								}
-								DisksOut |= MASK(i);
-								DisksIn &= ~MASK(i);
-							}
+			if (WantsDiskClick()) {
+				RemoveClick();
+				for(i=0; i<4; i++)
+					if (INMASK(i,PresentDisks)) {
+						if (GetCIAAPRA(i, CIAF_DSKMOTOR, TRUE) & CIAF_DSKCHANGE) {
+							DisksIn |= MASK(i);
 						}
-					i = Dest | (Source<0 || Buffer ? 0 : MASK(Source));
-					if (Dest && (Source<0 || !INDEST(Source) || Buffer) && i && (DisksIn & i) == i && (DisksOut & i) == i)
-						AutoFlag = Auto;
-					ClickHeads(PresentDisks, ++ClickCount);
-					PostClick();
-				}
+						else {
+							if (DisksIn & MASK(i)) {
+								TimerWait(100000);
+								RecalibrateHead(i);
+							}
+							DisksOut |= MASK(i);
+							DisksIn &= ~MASK(i);
+						}
+					}
+				i = Dest | (Source<0 || Buffer ? 0 : MASK(Source));
+				if (Dest && (Source<0 || !INDEST(Source) || Buffer) && i && (DisksIn & i) == i && (DisksOut & i) == i)
+					AutoFlag = Auto && !LegacyModeRejected;
+				ClickHeads(PresentDisks, ++ClickCount);
+				PostClick();
 			}
 
 			if ((WindowPort && (Msg = (void *)GT_GetIMsg(WindowPort))) || AutoFlag) {
@@ -1281,8 +1298,14 @@ LONG main(void) {
 
 				switch(MsgClass) {
 					case CLOSEWINDOW:
-						if (WindowNumber == WIN_MAIN) goto GameOver;
-						else CloseWin(WindowNumber);
+						if (WindowNumber == WIN_MAIN) {
+							if (IntuitionBase->LibNode.lib_Version >= 47 && Code == 1) {
+								Iconify(TRUE);
+								break;
+							}
+							goto GameOver;
+						}
+						CloseWin(WindowNumber);
 						break;
 
 					case REFRESHWINDOW:
@@ -1321,15 +1344,6 @@ LONG main(void) {
 						else {
 							ASSERT(G)
 							GadgetNumber = G->GadgetID;
-                            if (GadgetNumber==OPT_BROWSE_BUFFER) {
-                                if(ASLAvailable() && !Copying && GadgetEnabled(FILENAME)) {
-                                    DropUnits();
-                                    ChooseBufferFile();
-                                    LockDiskChoices();
-                                    ResetAuto();
-                                }
-                                break;
-                            }
                             if (GadgetNumber==OPT_BROWSE_DEVICE) {
                                 if (ASLAvailable() && !Copying && GadgetEnabled(VDNAME)) ChooseVirtualDevice();
                                 break;
@@ -1338,19 +1352,7 @@ LONG main(void) {
 								StepOption(GadgetNumber);
 								break;
 							}
-                            if (GadgetNumber != OPT_ENABLE_ADF && ADFSlotBlocked(GadgetNumber)) {
-                                /* An already queued click may arrive after the other endpoint is selected. */
-                                SelectGadget(GadgetNumber,FALSE);
-                                UpdateChoiceMask();
-                                break;
-                            }
-							if (GadgetNumber != OPT_ENABLE_ADF) SetGadgetState(GadgetNumber);
-						}
-
-						if (GadgetNumber == OPT_ENABLE_ADF) {
-							if (ASLAvailable() && !ADFControlsBusy()) SetADFEnabled(MsgClass == RAWKEY
-								? !ADFEnabled : (G->Flags & GFLG_SELECTED) != 0);
-							break;
+                            SetGadgetState(GadgetNumber);
 						}
 
 						ASSERT(GadgetNumber<=COPYMODE);
@@ -1359,20 +1361,14 @@ LONG main(void) {
 
 						switch(GadgetNumber) {
 							case COPYMODE:
-										if (Copying) {
-											SetCopyMode(Buffer);
-											break;
-										}
-										if (MsgClass == RAWKEY) {
-											if (Qualifier & (IEQUALIFIER_LSHIFT|IEQUALIFIER_RSHIFT))
-												Code = Buffer ? Buffer-1 : BUFFER_COUNT-1;
-											else Code = Buffer+1 == BUFFER_COUNT ? 0 : Buffer+1;
-										}
-										SetCopyMode(Code);
-										GetBuffer(Code);
-										SetCopyMode(Buffer);
-										UpdateChoiceMask();
-										break;
+								if (MsgClass == RAWKEY) {
+									int delta = (Qualifier & (IEQUALIFIER_LSHIFT|IEQUALIFIER_RSHIFT)) ? BUFFER_COUNT-1 : 1;
+									Code = (CurrentMode()+delta)%BUFFER_COUNT;
+									if(Code==ADF_MODE_INDEX && !ADFModeAvailable())
+										Code = (Code+delta)%BUFFER_COUNT;
+								}
+								SelectCopyMode(Code==ADF_MODE_INDEX ? ADF_IMAGE_MODE : Code==VDISK_MODE_INDEX ? VDISK_BUFFER : Code);
+								break;
 
 							case COPY:
 							case READ:
@@ -1433,6 +1429,7 @@ LONG main(void) {
 									if (Source == GadgetNumber) break;
 									if (Source>=0) SelectGadget(DF0S+Source, FALSE);
 									Source=GadgetNumber;
+
 								}
 								else if (GadgetNumber == Source) Source = -1;
 								LockDiskChoices();
@@ -1448,6 +1445,7 @@ LONG main(void) {
 								if (MsgClass == RAWKEY) ToggleGadget(GadgetNumber);
 
 								if (GetGadgetState(GadgetNumber)) {
+
 									Dest|=MASK(i);
 								}
 								else Dest &= ~MASK(i);
@@ -1484,7 +1482,7 @@ LONG main(void) {
 
 					if ((Op = ParseARexx(RexxMsg, &Par)) > 0) {
 
-						if (Op<=COPYMODE && !GadgetEnabled(Op)) SetRexxError(RexxMsg, 1);
+						if (Op<=COPYMODE && Op!=FILENAME && !GadgetEnabled(Op)) SetRexxError(RexxMsg, 1);
 						else {
 							p = Par ? (char *)Par[0] : NULL;
 
@@ -1492,11 +1490,19 @@ LONG main(void) {
 
 								case COPYMODE:
 									ASSERT(Par);
+									if(Par[HD_BUFFER]) {
+										if(!Copying) {
+											SelectCopyMode(NO_BUFFER);
+											ClearModeDriveChoices();
+											LegacyModeRejected=TRUE;
+											UpdateChoiceMask();
+										}
+										SetRexxError(RexxMsg, 10);
+										break;
+									}
 									for(i=0; i<BUFFER_COUNT; i++) {
 										if (Par[i]) {
-											GetBuffer(i);
-											SetCopyMode(Buffer);
-											UpdateChoiceMask();
+											SelectCopyMode(i);
 											if (Buffer != i) SetRexxError(RexxMsg, 5);
 											break;
 										}
@@ -1508,6 +1514,7 @@ LONG main(void) {
 								case FORMAT:
 								case COPY:
 								case WRITE:
+									if(LegacyModeRejected) {SetRexxError(RexxMsg,10);break;}
 									if (!(i = SwitchActions(Op))) PendingRexxMsg = RexxMsg;
 									else SetRexxError(RexxMsg, i);
 									break;
@@ -1596,7 +1603,7 @@ LONG main(void) {
 
 								case FILENAME:
 									ASSERT(Par);
-									if (SetBufferName(p)) SetRexxError(RexxMsg, 1);
+									/* Obsolete preferences entry: never use it as an image path. */
 									break;
 
 								case RETRY:
@@ -1616,7 +1623,7 @@ LONG main(void) {
 
 								case SOURCE:
 									ASSERT(Par);
-                                    if(Copying || ADFSelected()) {SetRexxError(RexxMsg,1);break;}
+                                    if(Copying || ADFMode) {SetRexxError(RexxMsg,1);break;}
 									if (Par[DRIVE] && Par[SOURCEOFF]) {
 										SetRexxError(RexxMsg, 10);
 										break;
@@ -1631,7 +1638,7 @@ LONG main(void) {
 											SetRexxError(RexxMsg,10);
 											break;
 										}
-										if ((MASK(Op) & ~PresentDisks) || (ADFEnabled && Op==3)) {
+										if (MASK(Op) & ~PresentDisks) {
 											SetRexxError(RexxMsg,2);
 											break;
 										}
@@ -1651,7 +1658,7 @@ LONG main(void) {
 									break;
 								case DESTINATION:
 									ASSERT(Par);
-                                    if(Copying || ADFSelected()) {SetRexxError(RexxMsg,1);break;}
+                                    if(Copying || ADFMode) {SetRexxError(RexxMsg,1);break;}
 									if (Par[DESTON] && Par[DESTOFF]) {
 										SetRexxError(RexxMsg, 10);
 										break;
@@ -1668,7 +1675,7 @@ LONG main(void) {
 												SetRexxError(RexxMsg, 10);
 												break;
 											}
-											if (((1<<Op) & ~PresentDisks) || (ADFEnabled && Op==3)) {
+											if ((1<<Op) & ~PresentDisks) {
 												SetRexxError(RexxMsg, 2);
 												break;
 											}
@@ -1678,7 +1685,7 @@ LONG main(void) {
 										}
 									}
 									else {
-										if (Par[DESTON]) Dest = PresentDisks & (ADFEnabled?7u:15u);
+										if (Par[DESTON]) Dest = PresentDisks;
 										else Dest = 0;
 									}
 
@@ -1765,7 +1772,7 @@ LONG main(void) {
 			ASSERT(!RexxMsg);
 			ASSERT(WindowPort || ARexxPort);
 
-		} while(AppMsg || (WindowPort && Msg) || (ARexxPort && RemRexx) || ((Dest || Source>=0) && !Copying && CheckClick()) || AutoFlag);
+		} while(AppMsg || (WindowPort && Msg) || (ARexxPort && RemRexx) || WantsDiskClick() || AutoFlag);
 
 		Signals = Wait(CopierMask | (WindowPort ? MASK(WindowPort->mp_SigBit) : 0) | MASK(AppPort->mp_SigBit) | MASK(ClickPort->mp_SigBit) | (ARexxPort ? MASK(ARexxPort->mp_SigBit) : 0));
 	}

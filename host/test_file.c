@@ -29,32 +29,35 @@ static int DeleteFile(char *p) { return remove(p)==0; }
 #include "adapter.inc"
 int main(void)
 {
-    unsigned char bytes[ADF_TRACK_BYTES];
+    unsigned char bytes[ADF_HD_SECTORS*ADF_SECTOR_BYTES];
     unsigned char filename[]="test.adf";
-    unsigned t,i;
+    unsigned t,i,sp=0,tracks,bytesPerTrack=ADF_SECTORS*ADF_SECTOR_BYTES;
     FILE *old=fopen("test.adf","wb");
     assert(old); assert(fputs("old",old)>=0);assert(fclose(old)==0);
     memset(bytes,0,sizeof bytes);
-    assert(AdfOpenInput(filename)==ERR_WRONGTYPE);AdfFinish(0);
-    assert(!AdfOpenOutput(filename));assert(!AdfWriteLinear(bytes));AdfFinish(1);
+    assert(AdfOpenInput(filename,&sp)==ERR_WRONGTYPE);AdfFinish(0);
+    assert(!AdfOpenOutput(filename));assert(!AdfWriteLinear(bytes,bytesPerTrack));AdfFinish(1);
     assert(StoreError==ERR_IO);StoreError=0;
     assert(!AdfOpenOutput(filename));failWrite=1;
-    assert(AdfWriteLinear(bytes)==ERR_IO);AdfFinish(0);failWrite=0;
-    assert(!AdfOpenOutput(filename));assert(!AdfWriteLinear(bytes));AdfFinish(0);
+    assert(AdfWriteLinear(bytes,bytesPerTrack)==ERR_IO);AdfFinish(0);failWrite=0;
+    assert(!AdfOpenOutput(filename));assert(!AdfWriteLinear(bytes,bytesPerTrack));AdfFinish(0);
     old=fopen("test.adf","rb");assert(old && fgetc(old)=='o');assert(fseek(old,0,SEEK_END)==0 && ftell(old)==3);fclose(old);
+    for(tracks=ADF_SECTORS;tracks<=ADF_HD_SECTORS;tracks+=ADF_SECTORS) {
+    bytesPerTrack=tracks*ADF_SECTOR_BYTES;
     assert(!AdfOpenOutput(filename));
     for(t=0;t<160;++t) {
-        for(i=0;i<sizeof(bytes);++i)bytes[i]=(t*11+i)%251;
-        assert(!AdfWriteLinear(bytes));
+        for(i=0;i<bytesPerTrack;++i)bytes[i]=(t*11+i)%251;
+        assert(!AdfWriteLinear(bytes,bytesPerTrack));
     }
     AdfFinish(1);assert(!StoreError);
-    assert(!AdfOpenInput(filename));
+    assert(!AdfOpenInput(filename,&sp) && sp==tracks);
     for(t=0;t<160;++t) {
-        memset(bytes,0,sizeof bytes);assert(!AdfReadLinear(bytes));
-        for(i=0;i<sizeof(bytes);++i)assert(bytes[i]==(t*11+i)%251);
+        memset(bytes,0,sizeof bytes);assert(!AdfReadLinear(bytes,bytesPerTrack));
+        for(i=0;i<bytesPerTrack;++i)assert(bytes[i]==(t*11+i)%251);
     }
-    assert(AdfReadLinear(bytes)==ERR_IO);
+    assert(AdfReadLinear(bytes,bytesPerTrack)==ERR_IO);
     AdfFinish(0);
     assert(access(".sd350-stage-00",F_OK)!=0);
+    }
     return 0;
 }

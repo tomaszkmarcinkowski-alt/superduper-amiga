@@ -17,58 +17,54 @@ It documents the original 3.13 release; the differences below apply to 3.50.
 
 ## Copy between a drive and a standard ADF
 
-ADF and both Options **?** buttons require `asl.library` V37 or newer.
-Without it, the physical **DF3** slot stays in place and the **Filename**
-and Virtual Disk **Name** fields can still be entered manually.
+**ADF Image** requires `asl.library` V37 or newer. Without it, the three
+classic modes remain available through the usual controls, and the Virtual Disk
+device name can still be typed manually.
 
-1. Open **Options** and select **Enable ADF**. The **DF3:** row becomes **ADF** on
-   both sides of the main window. To use the physical **DF3:** again, clear
-   **Enable ADF**.
-2. For export, choose **DF0:**, **DF1:** or **DF2:** as source and **ADF** as a
-   destination. For import, choose **ADF** as source and select the target
-   floppy drive(s). The ADF selection cannot be active on both sides.
-3. Leave the cylinder range at **0–79**, insert the required media, and
+1. Choose **ADF Image** in the main window. The physical drives DF0–DF3
+   remain in place. Select one source drive to export, or one or more
+   destination drives to import. Deselect the last selection to switch
+   direction.
+2. Leave the cylinder range at **0–79**, insert the required media, and
    select **Copy**. ASL opens in save mode for export and open mode for import.
-   Cancelling ASL does not start the copy. Selecting an ADF slot does not open
-   ASL on its own.
-4. For an import, **Verify** reads target tracks after writing and compares
-   them to the image. Never use your only copy for a write test. Stopping a
-   disk write can leave a partly written destination; an image export stages
-   the file before replacing the output. If an error leaves a staging drawer
-   containing `previous`, keep it: it may hold the old image.
+   Both requesters filter for `#?.adf`. Cancelling does not start I/O.
+3. **Verify** reads back target tracks after writing and compares them to the
+   image. Never use your only copy for a write test. Stopping a disk write
+   can leave partly written destinations. Export stages the complete image
+   before replacing an existing output file.
 
-The supported format is a flat, standard Amiga DD ADF: 80 cylinders,
-two sides, 11 sectors per track, 512 bytes per sector, **901,120 bytes**
-(880 KiB). HD, extended or raw-track ADFs, special copy-protection data, and
-ADF-to-ADF transfers are outside this prerelease. The image file must be on
-a separate volume from the floppies involved. ADF does not use or replace the
-HD Buffer file. ADF mode is operated from the GUI, not through ARexx or
-automatic copy mode.
+Supported images are flat standard Amiga ADFs: 80 cylinders, two sides,
+512 bytes per sector. DD is 11 sectors per track (901,120 bytes); HD is 22
+(1,802,240 bytes). On import every target must match the image geometry.
+Extended or raw-track ADFs, copy-protection data, ADF-to-ADF transfers,
+and automatic or ARexx ADF copies are not supported. Use an image on a
+volume separate from the floppy drives in use.
 
 ## Options changes
 
 | Control | Purpose |
 | --- | --- |
-| **Enable ADF** | Toggle use of the fourth slot for files rather than DF3. Key **F** in Options. |
-| **Filename → ?** | Browse for the separate HD Buffer file. This is not the ADF path. |
-| **Virtual Disk → Name → ?** | Browse `DEVS:` for files matching `#?.device`; the name field receives the device basename, e.g. `trackdisk.device`. |
+| **Virtual Disk → Name → ?** | Browse `DEVS:` for files matching `#?.device`; the name field receives the device basename. |
 | **− / +** | Adjust the associated numeric field by one, subject to its allowed range. |
-| **PrintErrors / IncName** | Keyboard shortcuts **E** and **C** in Options, respectively. |
+| **PrintErrors / IncName** | Keyboard shortcuts **E** and **C** in Options. |
 
-Options has no resize gadget. Its dimensions are calculated when it opens,
-using the current font, so the controls do not depend on one fixed font size.
+Options has no resize gadget. Its dimensions are calculated for the current
+font. **ADF Image** replaces the old HD Buffer mode, and its **Filename**
+control is no longer present. The separate **VD Buffer** and its **Name**
+control are retained. The [ADF Image guide](ADF-IMAGE.md) describes legacy
+preferences, old ARexx command handling, and requester compatibility.
 
 ## Reporting a problem
 
 Include the program version, AmigaOS version, Amiga hardware or WinUAE
-version, enabled drives, operation, DD image size, error text and exact steps.
+version, enabled drives, operation, ADF image size, error text and exact steps.
 State whether **Verify** was on. Where possible, report hashes of synthetic
 test images instead of uploading personal disk contents or ROM files.
 
 ## Skrócona instrukcja po polsku
 
 Wypakuj paczkę do osobnego katalogu; uruchom `SD` z Workbencha lub Shell.
-W **Options → Enable ADF** zmienisz czwarty slot **DF3:** w **ADF**. Wybierz
-źródło i cel, ustaw cylindry **0–79** i naciśnij **Copy**. Dopiero wtedy
-pojawi się okno wyboru pliku. Obsługiwany jest zwykły obraz DD o rozmiarze
-**901 120 bajtów**. Najpierw testuj na kopiach, nie na oryginalnych dyskietkach.
+W głównym oknie wybierz **Mode → ADF Image**. Do eksportu zaznacz jeden napęd
+po stronie źródła, do importu jeden lub więcej po stronie celu. Po kliknięciu
+**Copy** pojawi się okno wyboru pliku. Obsługiwane są standardowe ADF-y DD
+(**901 120 bajtów**) i HD (**1 802 240 bajtów**). Testuj na kopiach dyskietek.

@@ -6,6 +6,7 @@
 #include <clib/amigaguide_protos.h>
 #include <proto/amigaguide.h>
 #include <graphics/videocontrol.h>
+#include <intuition/imageclass.h>
 
 #define MAXLISTWIDTH 32
 
@@ -19,11 +20,7 @@ struct SignalSemaphore HyperSemaphore;
 static struct Gadget *Gadget[GADGET_COUNT], *StepButtons[8];
 static unsigned char SetGadgetNumber(unsigned short, unsigned short);
 static struct Gadget *GList[WIN_COUNT];
-static struct Gadget *ADFOption,*BufferBrowse,*DeviceBrowse;
-extern unsigned char ADFEnabled;
-extern unsigned char ADFSlotBlocked(unsigned short id);
-extern unsigned char ADFControlsBusy(void);
-static char EnableADFText[]="Enable AD_F";
+static struct Gadget *DeviceBrowse;
 
 static char *GadgetText[] = {
 								"DF_0",
@@ -69,11 +66,13 @@ static char *GadgetText[] = {
 								"Status",
 								"Disk2Disk",
 								"Buffer",
-								"HD Buffer",
 								"VD Buffer",
+								"ADF Image",
 								NULL
 							};
 
+
+static const char *NoASLCopyModeLabels[] = {"Disk2Disk","Buffer","VD Buffer",NULL};
 
 char GadgetKey[] = { "0123!@#$SCRWKFOIX\0\0\0VDPE\0.NHTALEB\0UY\0\0\0\0\0M" };
 
@@ -740,6 +739,42 @@ void ZoomWindow(int WindowNumber, int op) {
 /* This function rebuilds the window cosmetics basing itself on the
 	internal storage.  */
 
+/* GadTools disables an entire MX group, not a single member. Leave all
+ * three classic choices native and usable, and draw the disabled fourth
+ * row as a standard Intuition radio image with no input gadget. */
+static void DrawUnavailableADF(struct Window *win) {
+    static UWORD ghost[]={0x5555,0xaaaa};
+    struct DrawInfo *di;
+    struct Image *radio;
+    struct RastPort *rp=win->RPort;
+    const char *label=GadgetText[COPYMODE+ADF_MODE_INDEX];
+    BOOL fixed=GfxBase->LibNode.lib_Version<39;
+    int x=XSize*69;
+    int h=fixed?MX_HEIGHT:YSize;
+    int w=fixed?17:YSize*WidthFactor;
+    int y=TopBorder+7*YSize+(fixed?(CHECKBOX_HEIGHT-MX_HEIGHT)/2:YSize/4);
+    int left;
+    if(ADFModeAvailable() || x+w>win->Width || y+h>win->Height)return;
+    di=GetScreenDrawInfo(win->WScreen);
+    if(!di)return;
+    radio=(struct Image *)NewObject(NULL,"sysiclass",
+        SYSIA_DrawInfo,di,SYSIA_Which,MXIMAGE,IA_Width,(ULONG)w,IA_Height,(ULONG)h,TAG_DONE);
+    if(radio)DrawImageState(rp,radio,x,y,IDS_NORMAL,di);
+    else DrawBevelBox(rp,x,y,w,h,GT_VisualInfo,VisualInfo,GTBB_Recessed,(ULONG)TRUE,TAG_DONE);
+    SetFont(rp,Font);
+    left=x-8-TextLength(rp,label,9);
+    SetDrMd(rp,JAM1);
+    SetAPen(rp,di->dri_Pens[TEXTPEN]);
+    Move(rp,left,y+(h-YSize)/2+Font->tf_Baseline);
+    Text(rp,label,9);
+    SetAPen(rp,di->dri_Pens[BACKGROUNDPEN]);
+    SetAfPt(rp,ghost,1);
+    RectFill(rp,left,y+(h-YSize)/2,x+w-1,y+max(h,YSize)-1);
+    SetAfPt(rp,NULL,0);
+    if(radio)DisposeObject((Object *)radio);
+    FreeScreenDrawInfo(win->WScreen,di);
+}
+
 struct OptLayout {
     int x,y,pad,gap,row,field,check,step,num,edit;
     int checkText[2],fieldText,nameText,unitText;
@@ -766,13 +801,13 @@ static void option_layout(struct OptLayout *l, struct Window *win) {
     l->y=(win?win->BorderTop:Screen->WBorTop+Screen->Font->ta_YSize+1)+YSize;
     br=win?win->BorderRight:max(Screen->WBorRight,18);
     bb=win?win->BorderBottom:max(Screen->WBorBottom,10);
-    l->checkText[0]=TextLength(Window[WIN_MAIN]->RPort,"Enable ADF",sizeof(EnableADFText)-2);
+    l->checkText[0]=0;
     l->checkText[1]=0;
     for(i=VERIFY;i<=AUTO;++i)
         l->checkText[(i-VERIFY)/5]=max(l->checkText[(i-VERIFY)/5],option_text(i));
     l->fieldText=0;
     for(i=LABEL;i<=ECYL;++i)
-        if(i!=VDNAME && i!=VDNUMBER) l->fieldText=max(l->fieldText,option_text(i));
+        if(i!=FILENAME && i!=VDNAME && i!=VDNUMBER) l->fieldText=max(l->fieldText,option_text(i));
     l->nameText=option_text(VDNAME);
     l->unitText=option_text(VDNUMBER);
     leftMin=3*l->pad+l->checkText[0]+l->checkText[1]+2*(l->check+l->gap);
@@ -781,16 +816,21 @@ static void option_layout(struct OptLayout *l, struct Window *win) {
     l->minW=l->x+leftMin+l->gap+rightMin+l->pad+br;
     l->minW=max(l->minW,l->x+4*l->pad+l->nameText+l->unitText+3*l->gap+
         l->edit+l->num+2*l->step+br);
-    l->minH=l->y+2*l->pad+6*l->row+l->gap+l->virtH+l->pad+bb;
+    l->minH=l->y+2*l->pad+5*l->row+l->gap+l->virtH+l->pad+bb;
     l->width=win?win->Width:l->minW;
     l->height=win?win->Height:l->minH;
     extraW=max(0,l->width-l->minW);
     extraH=max(0,l->height-l->minH);
     l->panelLeft=leftMin+extraW/3;
     l->panelRight=l->width-br-l->pad-l->x-l->panelLeft-l->gap;
-    l->panelTop=2*l->pad+6*l->row+extraH;
+    l->panelTop=2*l->pad+5*l->row+extraH;
     l->virtualY=l->y+l->panelTop+l->gap;
-    l->splitY=l->y+l->pad+3*l->row;
+    l->splitY=l->y+l->pad+2*l->row;
+}
+
+/* Work from the actual checkbox edges, since GadTools may scale them. */
+static int DriveLabelX(int left, int right, int width) {
+    return left + (right-left-width)/2;
 }
 
 static void UpdateWindow(int WindowNumber) {
@@ -805,22 +845,28 @@ static void UpdateWindow(int WindowNumber) {
 		case WIN_MAIN:
 			DrawBevelBox(W->RPort, LeftBorder, TopBorder+YSize, XSize*39, (YSize*3)/2, GT_VisualInfo, VisualInfo, GTBB_Recessed, (ULONG)TRUE, TAG_DONE);
 			MakeNamedBox(W, "Mode", LeftBorder+XSize*56, TopBorder, XSize*15, YSize*9);
+            DrawUnavailableADF(W);
 			MakeNamedBox(W, "Src/Dest", LeftBorder+XSize*40+XSize/2, TopBorder, XSize*13+XSize/2, YSize*9);
-            if(Gadget[DF0S] && W->Width >= LeftBorder+50*XSize) {
-                /* Source and destination share one label column. Keep all
-                   four labels on the same origin and baseline rules. */
+            if(Gadget[DF0S] && Gadget[DF0D] && W->Width >= LeftBorder+50*XSize) {
+                /* Center every label between its two checkboxes, using
+                   the active interface font even for proportional glyphs. */
                 static const char *labels[]={"DF0","DF1","DF2","DF3"};
-                int x=Gadget[DF0S]->LeftEdge+Gadget[DF0S]->Width+XSize/2;
+                struct TextFont *oldFont=W->RPort->Font;
+                SetFont(W->RPort,Font);
                 SetDrMd(W->RPort,JAM1);
                 for(i=0;i<4;i++) {
-                    struct Gadget *check=Gadget[DF0S+i];
-                    const char *label=i==3 && ADFEnabled?"ADF":labels[i];
-                    int y=check->TopEdge+(check->Height-YSize)/2;
+                    struct Gadget *src=Gadget[DF0S+i], *dst=Gadget[DF0D+i];
+                    const char *label=labels[i];
+                    int left=src->LeftEdge+src->Width, right=dst->LeftEdge;
+                    int width=TextLength(W->RPort,label,3);
+                    int x=DriveLabelX(left,right,width);
+                    int y=src->TopEdge+(src->Height-YSize)/2;
+                    if(width>right-left) continue;
                     SetAPen(W->RPort,0);
-                    RectFill(W->RPort,x,y,x+4*XSize,y+YSize-1);
+                    RectFill(W->RPort,left,y,right-1,y+YSize-1);
                     SetAPen(W->RPort,ShadowPen);
                     Move(W->RPort,x,y+Font->tf_Baseline);
-                    Text(W->RPort,label,strlen(label));
+                    Text(W->RPort,label,3);
                     if(label==labels[i]) {
                         int digitX=x+TextLength(W->RPort,label,2);
                         int digitW=TextLength(W->RPort,label+2,1);
@@ -829,6 +875,7 @@ static void UpdateWindow(int WindowNumber) {
                         Draw(W->RPort,digitX+digitW-1,lineY);
                     }
                 }
+                SetFont(W->RPort,oldFont);
             }
 			CarvHorLine(W, LeftBorder, TopBorder, XSize*39);
 			CarvHorLine(W, LeftBorder, TopBorder+YSize*9-2, XSize*39);
@@ -988,7 +1035,7 @@ char SetUpWindow(void) {
 					}
 
 					for(i=DF0S; i<=DF3S; i++) {
-						ng.ng_GadgetText	=	i==DF3S?"":GadgetText[i];
+						ng.ng_GadgetText	=	"";
 						ng.ng_GadgetID		=	i;
 						Gadget[i] = g = CreateGadget(CHECKBOX_KIND, g, &ng, GT_Underscore, (ULONG)'_', GTCB_Scaled, (ULONG)TRUE, GTCB_Checked, (ULONG)GadgetState[i], TAG_DONE);
 						ng.ng_TopEdge		+=	YSize*2;
@@ -1032,7 +1079,7 @@ char SetUpWindow(void) {
 					ng.ng_GadgetText	=	"Copy Mode";
 					ng.ng_GadgetID		=	COPYMODE;
 					ng.ng_Flags			=	PLACETEXT_LEFT;
-					Gadget[COPYMODE] = g = CreateGadget(MX_KIND, g, &ng, GTMX_Scaled, (ULONG)TRUE, GTMX_Spacing, (ULONG)YSize, GTMX_Labels, &GadgetText[COPYMODE], GTMX_Active, (ULONG)CopyMode, TAG_DONE);
+					Gadget[COPYMODE] = g = CreateGadget(MX_KIND, g, &ng, GTMX_Scaled, (ULONG)TRUE, GTMX_Spacing, (ULONG)YSize, GTMX_Labels, (ADFModeAvailable()? &GadgetText[COPYMODE] : NoASLCopyModeLabels), GTMX_Active, (ULONG)CopyMode, TAG_DONE);
 
 					if (Zoomed[WIN_MAIN]) ExchangeZoomPos(WIN_MAIN);
 					else ZoomIsLarge[WIN_MAIN] = 0;
@@ -1050,6 +1097,9 @@ char SetUpWindow(void) {
 						WA_Title, Title,
 						WA_ScreenTitle, ScreenTitle,
 						WA_Zoom, ZoomPos[WIN_MAIN],
+						/* New Intuition reports this gadget as CLOSEWINDOW, Code 1. */
+						(IntuitionBase->LibNode.lib_Version>=47 && AppPort
+							? WA_IconifyGadget : TAG_IGNORE), (ULONG)TRUE,
 						WA_CustomScreen, Screen,
 						WA_AutoAdjust,(ULONG)(TRUE),
 						WA_RptQueue, (ULONG)(1),
@@ -1098,7 +1148,7 @@ char SetUpWindow(void) {
 static BOOL OptionsPlaced;
 
 static struct Gadget *BuildOptions(struct Window *win, struct Gadget **controls,
-                                   struct Gadget **steps, struct Gadget **extras) {
+                                   struct Gadget **steps, struct Gadget **device) {
     struct OptLayout l;
     struct NewGadget ng = {0};
     struct Gadget *list=NULL,*g;
@@ -1130,26 +1180,12 @@ static struct Gadget *BuildOptions(struct Window *win, struct Gadget **controls,
         controls[i-VERIFY]=g=CreateGadget(CHECKBOX_KIND,g,&ng,GT_Underscore,(ULONG)'_',
             GTCB_Scaled,(ULONG)TRUE,GTCB_Checked,(ULONG)GadgetState[i],TAG_DONE);
     }
-    if(g) {
-        struct NewGadget adf=ng;
-        adf.ng_Flags=PLACETEXT_LEFT;
-        adf.ng_LeftEdge=l.x+l.pad+l.checkText[0]+l.gap;
-        adf.ng_TopEdge=l.y+l.pad+5*l.row;
-        adf.ng_Width=l.check;
-        adf.ng_GadgetText=EnableADFText;
-        adf.ng_GadgetID=OPT_ENABLE_ADF;
-        if(GadToolsBase->lib_Version<39) {
-            adf.ng_LeftEdge+=(l.check-CHECKBOX_WIDTH)/2;
-            adf.ng_TopEdge+=(l.field-CHECKBOX_HEIGHT)/2;
-        }
-        extras[0]=g=CreateGadget(CHECKBOX_KIND,g,&adf,GT_Underscore,(ULONG)'_',GTCB_Scaled,(ULONG)TRUE,
-            GTCB_Checked,(ULONG)ADFEnabled,TAG_DONE);
-    }
     numEnd=panelEnd;
     for(i=LABEL;g && i<=VDNAME;++i) {
         ng.ng_LeftEdge=valueX;
-        ng.ng_TopEdge=l.y+l.pad+(i-LABEL)*l.row;
-        ng.ng_Width=panelEnd-valueX-(i==FILENAME?l.step:0);
+        if(i==FILENAME) continue;
+        ng.ng_TopEdge=l.y+l.pad+(i==XPKLIB?1:0)*l.row;
+        ng.ng_Width=panelEnd-valueX;
         if(i==VDNAME) {
             ng.ng_LeftEdge=l.x+l.pad+l.nameText+l.gap;
             ng.ng_TopEdge=l.virtualY+l.pad;
@@ -1160,14 +1196,14 @@ static struct Gadget *BuildOptions(struct Window *win, struct Gadget **controls,
         controls[i-VERIFY]=g=CreateGadget(STRING_KIND,g,&ng,GT_Underscore,(ULONG)'_',
             GTST_String,GadgetString[i-LABEL],
             GTST_MaxChars,stringCap[i-LABEL],TAG_DONE);
-        if(g && (i==FILENAME || i==VDNAME)) {
+        if(g && i==VDNAME) {
             struct NewGadget browse=ng;
             browse.ng_Flags=PLACETEXT_IN;
             browse.ng_LeftEdge+=ng.ng_Width;
             browse.ng_Width=l.step;
-            browse.ng_GadgetID=i==FILENAME?OPT_BROWSE_BUFFER:OPT_BROWSE_DEVICE;
+            browse.ng_GadgetID=OPT_BROWSE_DEVICE;
             browse.ng_GadgetText="?";
-            extras[i==FILENAME?1:2]=g=CreateGadget(BUTTON_KIND,g,&browse,TAG_DONE);
+            *device=g=CreateGadget(BUTTON_KIND,g,&browse,TAG_DONE);
         }
     }
     for(i=VDNUMBER;g && i<=ECYL;++i) {
@@ -1195,18 +1231,16 @@ static struct Gadget *BuildOptions(struct Window *win, struct Gadget **controls,
 }
 
 static BOOL InstallOptions(struct Window *win) {
-    struct Gadget *list,*controls[ECYL-VERIFY+1],*steps[8],*extras[3];
+    struct Gadget *list,*controls[ECYL-VERIFY+1]={0},*steps[8],*device=NULL;
     int i;
     ObtainSemaphore(&Semaphore[WIN_OPTIONS]);
-    list=BuildOptions(win,controls,steps,extras);
+    list=BuildOptions(win,controls,steps,&device);
     if(!list) {
         ReleaseSemaphore(&Semaphore[WIN_OPTIONS]);
         return FALSE;
     }
     GList[WIN_OPTIONS]=list;
-    ADFOption=extras[0];
-    BufferBrowse=extras[1];
-    DeviceBrowse=extras[2];
+    DeviceBrowse=device;
     for(i=VERIFY;i<=ECYL;++i) Gadget[i]=controls[i-VERIFY];
     for(i=0;i<8;++i) StepButtons[i]=steps[i];
     AddGList(win,list,-1,-1,NULL);
@@ -1548,9 +1582,9 @@ short Op2Gadget(unsigned char Op, unsigned char WindowNumber) {
 	/* Copy and Format keep their accelerators outside Options. */
 	if (WindowNumber == WIN_OPTIONS) {
 		if (Op == 'C') return INCNAME;
-		if (Op == 'F') return OPT_ENABLE_ADF;
+		if (Op == 'F') return -1;
 	}
-	for(i=0; i<sizeof(GadgetKey)-1; i++) if (GadgetKey[i] == Op) return(i);
+	for(i=0; i<sizeof(GadgetKey)-1; i++) if (GadgetKey[i] == Op) return i==FILENAME?-1:i;
 	return(-1);
 }
 
@@ -1573,42 +1607,27 @@ void EnableGadgets(ULONG Mask) {
 	ObtainSemaphore(&Semaphore[WIN_OPTIONS]);
 
 	for(i=DF0S, j=0; i<=ECYL; (i == SAVECONF-1 || i == OPTIONS-1 || i == TALK-1 ? i += 3 : i++), j++) {
-        if (GadgetWindow(i))
+        if (Gadget[i] && GadgetWindow(i))
             GT_SetGadgetAttrs(Gadget[i],GadgetWindow(i),NULL,GA_Disabled,
-                (ULONG)(!((Mask>>j)&1) || ADFSlotBlocked(i)),TAG_DONE);
+                (ULONG)(!((Mask>>j)&1)),TAG_DONE);
 	}
 
 	if (Window[WIN_OPTIONS]) {
         for (i=0; i<8; ++i)
             if (StepButtons[i]) GT_SetGadgetAttrs(StepButtons[i], Window[WIN_OPTIONS], NULL,
                 GA_Disabled, (ULONG)!GadgetEnabled(VDNUMBER+i/2), TAG_DONE);
-        if (BufferBrowse) GT_SetGadgetAttrs(BufferBrowse,Window[WIN_OPTIONS],NULL,
-            GA_Disabled,(ULONG)(!ASLAvailable() || !GadgetEnabled(FILENAME)),TAG_DONE);
         if (DeviceBrowse) GT_SetGadgetAttrs(DeviceBrowse,Window[WIN_OPTIONS],NULL,
             GA_Disabled,(ULONG)(!ASLAvailable() || !GadgetEnabled(VDNAME)),TAG_DONE);
-        if (ADFOption) GT_SetGadgetAttrs(ADFOption,Window[WIN_OPTIONS],NULL,
-            GA_Disabled,(ULONG)(!ASLAvailable() || ADFControlsBusy()),TAG_DONE);
     }
     ReleaseSemaphore(&Semaphore[WIN_OPTIONS]);
     ReleaseSemaphore(&Semaphore[WIN_MAIN]);
-}
-
-void RebuildMainDriveChoices(void) {
-    if(Window[WIN_MAIN]) {
-        UpdateWindow(WIN_MAIN);
-        UpdateMainProgress(TRUE);
-        EnableGadgets(EnableState);
-    }
-    if(Window[WIN_OPTIONS] && ADFOption)
-        GT_SetGadgetAttrs(ADFOption,Window[WIN_OPTIONS],NULL,
-            GTCB_Checked,(ULONG)ADFEnabled,TAG_DONE);
 }
 
 unsigned char GadgetEnabled(unsigned short n) {
 
 	int i,j;
 
-    if (ADFSlotBlocked(n)) return FALSE;
+    if (n==FILENAME) return FALSE;
 	if (n ==INFO || n == OPTIONS || n == SAVECONF || n == ICONIFY || n>=TALK && n<=AUTO || n == COPYMODE) return(TRUE);
 	for(i=DF0S, j=0; i<n; (i == SAVECONF-1 || i == OPTIONS-1 || i == TALK-1 ? i += 3 : i++), j++);
 	return((unsigned char)((EnableState>>j) & 1));
@@ -1777,7 +1796,7 @@ void ActivateStringGadget(unsigned char GadgetNumber) {
 
 	ObtainSemaphore(&Semaphore[WIN_OPTIONS]);
 	if (Window[WIN_OPTIONS])
-		if (GadgetNumber<GADGET_COUNT && !(Gadget[GadgetNumber]->Flags & GADGDISABLED)) {
+		if (GadgetNumber<GADGET_COUNT && Gadget[GadgetNumber] && !(Gadget[GadgetNumber]->Flags & GADGDISABLED)) {
 			ActivateWindow(Window[WIN_OPTIONS]);
 			ActivateGadget(Gadget[GadgetNumber], Window[WIN_OPTIONS], NULL);
 		}
@@ -1842,7 +1861,6 @@ void SaveWindowConfig(BPTR h) {
 	FPrintf(h, ECYL_COMMAND" %ld\n", (ULONG)GetECyl());
 
 	FPrintf(h, LABEL_COMMAND" \"%s\"\n", GetDiskName());
-	FPrintf(h, FILENAME_COMMAND" \"%s\"\n", GetBufferName());
 	FPrintf(h, XPKLIB_COMMAND" \"%s\"\n", GetXPKLibName());
 	FPrintf(h, VDNAME_COMMAND" \"%s\"\n", GetDeviceName());
 	FPrintf(h, VDNUMBER_COMMAND" %ld\n", (ULONG)GetVDNumber());

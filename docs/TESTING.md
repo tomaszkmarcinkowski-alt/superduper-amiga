@@ -1,64 +1,42 @@
-# 3.50 Test 2 verification
+# SuperDuper 3.50 Test 3 verification
 
 | Test | Result |
 | --- | --- |
-| Clean MC68000 GCC/vasm build | Pass. Amiga Hunk executable. |
-| Host tests, `sh host/test.sh` | Six test programs passed: file adapter, transfer mock, ADF format, requester/numeric controls, shortcuts, font-aware layout. |
-| Corrected drive labels and title, Options | Pass in WinUAE / AmigaOS 3.2. Main view with ADF enabled and Options captured from the verified binary. |
-| Native close, Escape, and close after opening and cancelling Filename ASL | Pass in WinUAE / AmigaOS 3.2. Each returned to the same Shell session and retained a RAM: test file; the Filename value was unchanged by Cancel. |
-| ASL unavailable at startup | Pass in WinUAE / AmigaOS 3.2 with a separate build forcing only the ASL open result to fail: both browse buttons and Enable ADF disabled, Options F shortcut ignored, manual fields and physical slots retained, clean exit without resetting. Installed libraries unchanged. |
-| End-to-end timing and copying on physical Amigas | Not certified for this prerelease. |
-| Full compatibility matrix across Kickstart/Workbench and drive models | Not yet run. |
+| MC68000 GCC/vasm build, host test suite | Passed. Release executable from the current Test 3 candidate. |
+| WinUAE / AmigaOS 3.2, 880 KiB DD | Verify-enabled import and export matched all 901,120 bytes. |
+| WinUAE / AmigaOS 3.2, 1760 KiB HD | Export and verified import into two distinct emulated HD floppies both matched all 1,802,240 bytes. |
+| Mixed DD/HD import preflight | WinUAE rejected both mismatches without writing any selected target. |
+| UI and requester paths | Drive and mode selection locks, Cancel in both directions, modern native iconify and font-dependent layout covered by development QA; see the linked evidence. |
+| Exact binary without asl.library | In a separate AmigaOS 3.2 boot copy with the on-disk library omitted: ADF Image visibly disabled and not selectable; Virtual Disk browse disabled; device name remained manually editable. |
+| Conventional Disk2Disk and Verify | No clean Verify on the tested WinUAE profile; see controls below. |
+| Physical floppy drives, older AmigaOS, full compatibility matrix | Not certified; no AmigaOS 2.x execution or physical HD/DD testing. |
 
-## Shutdown diagnosis
+See the [detailed ADF results](ADF-IMAGE.md) for executable and image hashes
+and the differences between development baselines. This candidate does not
+retroactively qualify the [public 3.50 Test 2](TESTING-3.50-TEST.2.md).
 
-Test 1 reproduced address-error Guru 8000 0003 on native window close.
-The GNU build starts without the SDK startup code and opens its libraries
-explicitly. With common symbols, the linker substituted SDK autolib
-records with an initial base of `0xffffffff` for several library handles.
-Exit attempted to close the unopened translator and, once past that, the
-unopened ASL base. The build now uses strong zero-initialized library-base
-definitions. The optional Talk feature and ASL requester are retained.
+The first conventional-copy test used an unformatted pattern fixture on the older HD development build. WinUAE reported a non-standard format, and SuperDuper reported an error. The final target had 7,140 differing bytes. This run is not counted as a pass.
 
-## ADF follow-up in WinUAE / AmigaOS 3.2
+### Conventional Disk2Disk control
 
-**Known issue in the released Test 2 ZIP:** selecting DF0 → ADF and cancelling
-the save requester returned to the main window, but the application could
-then spin on a completed floppy polling timer. No ADF was written and the
-source image remained unchanged. The results in the following table are
-from a **subsequent development build** with the idle-loop fix, not from
-the Test 2 ZIP.
+On WinUAE AmigaOS 3.2, A600/ECS, 68020, real CPU speed and floppy speed
+100%, we copied a known-good, formatted DOS/1 DD image to separate
+disposable targets. The source was write protected, Verify on, Date off.
 
-| Scenario | Development build result |
-| --- | --- |
-| Cancel ASL in both directions; block the second ADF endpoint | Pass. The application and automation remained responsive. |
-| DF0 → ADF → DF1 with Verify on | Pass. Export and destination each matched all 901,120 bytes of the untouched DD source. |
-| Reject a 901,119-byte file and a 1,802,240-byte HD ADF | Pass. Standard DD size required. |
-| Missing media and write-protected destination | Pass. Distinct messages; the target was not changed. |
-| Stop export over an existing disposable ADF | Pass. Existing file preserved and partial staging removed. |
-| Options and drive controls | Pass for both browsers, separate paths, bare device name, F/E/C shortcuts, Retry −/+ and four physical slots. |
-| Larger screen font and physical Amiga | Not covered by this follow-up. |
+| Executable / profile | SuperDuper result | Final target vs source |
+| --- | --- | --- |
+| Test 3 candidate, standard profile | “There were errors.” | All 901,120 bytes matched. |
+| Released Test 2, same profile | “There were errors.” | All 901,120 bytes matched. |
+| Author’s original 3.13, same profile | “There were errors.” | 12,424 differing bytes across 25 sectors. |
+| Original 3.13 with `cycle_exact=true` in the profile | “There were errors.” after the WinUAE non-standard floppy warning | All 901,120 bytes matched. |
 
-These results describe the original DF3/ADF selector. A redesigned ADF
-mode needs its own end-to-end verification.
-
-## Suggested WinUAE checklist
-
-Use only fresh copies of test images. Keep a second untouched copy and write
-down SHA-256 values before testing. Enable two standard DD floppy drives.
-
-1. With **Enable ADF** off, check that **DF3** is available if WinUAE exposes
-   the fourth drive; inspect Options with a small and a large screen font.
-2. Enable ADF and verify that the fourth row reads **ADF** in both groups.
-   Select ADF on one side at a time; the opposite ADF gadget must be disabled.
-3. Try opening and cancelling the ADF file requester in both directions. No
-   file or disk should be changed.
-4. Image a DD source to a new ADF. Compare **all** 901,120 bytes to the
-   original image, including the final track. Import that ADF to a disposable
-   blank DD image with Verify enabled; compare all bytes again.
-5. Check rejection of HD, wrong-length source files, missing media and
-   write-protected destinations. Stop an export to check that an old target
-   ADF, if present, still survives.
-6. In Options, check the two **?** buttons do not share paths. The selected
-   Virtual Disk entry should contain a device name, not a drawer prefix.
-   Try **F**, **E**, and **C** and the numeric **− / +** controls.
+Source SHA-256:
+`f4da31733a9937e22d67549a36eaedd4883e6580821010a382f43695cae3806c`.
+Original 3.13 comes from [Sebastiano Vigna’s own
+archive](https://vigna.di.unimi.it/amiga/SD3V13.lha); its SD binary hash is
+`63bfc80582303b2b989aa055b9d16289b617aabb035ce50ef9315ee26e628208`.
+The original standard-profile differences were at sectors 866–868,
+902–912 and 924–934, counting from zero. The timing-profile run improved the
+image comparison but did not make Verify pass. This reproduces the error
+before Test 3, not its cause. Disk2Disk uses the legacy raw floppy path;
+the separate ADF Image mode passed the DD/HD tests above.

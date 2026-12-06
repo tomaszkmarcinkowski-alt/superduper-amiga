@@ -17,7 +17,7 @@ CHECK_LAYOUT(soft_server, offsetof(struct SoftIntData, SID_DiskBlockServerData) 
 long StdWrapper(void)
 {
     unsigned long pair[2], value;
-    unsigned t, s, b;
+    unsigned t, s, b, format;
     int result = 20;
     SysBase = *(struct ExecBase **)4;
     DOSBase = (struct DosLibrary *)OpenLibrary("dos.library",37);
@@ -31,12 +31,12 @@ long StdWrapper(void)
     for(t=0;t<160;++t) {
         for(s=0;s<11;++s)
             for(b=0;b<512;++b) sectors[s*512+b]=(unsigned char)(t*11+s+b);
-        if(AdfWriteLinear(sectors))goto done;
+        if(AdfWriteLinear(sectors,sizeof sectors))goto done;
     }
     AdfFinish(1);
-    if(StoreError || AdfOpenInput(name))goto done;
+    if(StoreError || AdfOpenInput(name,&format) || format!=11)goto done;
     for(t=0;t<160;++t) {
-        if(AdfReadLinear(sectors))goto done;
+        if(AdfReadLinear(sectors,sizeof sectors))goto done;
         for(s=0;s<11;++s)
             for(b=0;b<512;++b)
                 if(sectors[s*512+b]!=(unsigned char)(t*11+s+b))goto done;

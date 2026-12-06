@@ -1,6 +1,7 @@
 #include "SD.h"
 #include <libraries/asl.h>
 #include <proto/asl.h>
+#include <proto/intuition.h>
 
 /* This file is for accessing the ASL file requester if available. */
 
@@ -21,7 +22,7 @@ static struct TagItem Tags[]={	{ ASL_Hail, (ULONG)&DefaultTitle },
 											{ ASL_Dir, (ULONG)&DefaultDir },
 											{ ASL_Pattern, (ULONG)&DefaultPattern },
 											{ ASL_Window, NULL },
-											{ ASLFR_SleepWindow, TRUE },
+                                            { TAG_IGNORE, 0 },
 											{ ASL_FuncFlags, FILF_PATGAD | FILF_NEWIDCMP },
 											{ TAG_DONE, NULL }	};
 
@@ -32,6 +33,8 @@ unsigned char *GetFile(void) {
 	struct TagItem *t = &Tags[3];
 
 	Tags[3].ti_Data = (ULONG)WindowPointer(WIN_MAIN);
+    Tags[4].ti_Tag = AslBase && AslBase->lib_Version >= 38 ? ASLFR_SleepWindow : TAG_IGNORE;
+    Tags[4].ti_Data = TRUE;
 
 	if (ASLAvailable()) {
 		if (!FileRequester) {
@@ -47,10 +50,15 @@ unsigned char *GetFile(void) {
 	else return(NULL);
 }
 
-/* ADF endpoints and the HD Buffer setting use separate paths. */
-static unsigned char ChoosePath(unsigned char *out, unsigned char save, unsigned char mode) {
+/* ADF images and the Virtual Disk setting use separate paths. */
+static unsigned char ChoosePath(unsigned char *out, unsigned char save, unsigned char device) {
     struct FileRequester *req;
     struct TagItem tags[7];
+    struct Requester guard;
+    struct Window *parent;
+    unsigned next = 4;
+    unsigned char blocked = FALSE;
+    unsigned char chosen;
     unsigned char path[256];
     unsigned char accepted = FALSE;
     struct Library *asl = AslBase;
@@ -63,24 +71,40 @@ static unsigned char ChoosePath(unsigned char *out, unsigned char save, unsigned
         Acknowledge("Cannot open ASL file requester.");
         return FALSE;
     }
-    tags[0].ti_Tag = ASLFR_TitleText;
-    tags[0].ti_Data = (ULONG)(mode==2 ? "Select Virtual Disk device" :
-                            mode==1 ? "Select HD Buffer file" :
+    tags[0].ti_Tag = ASL_Hail;
+    tags[0].ti_Data = (ULONG)(device ? "Select Virtual Disk device" :
                             (save ? "Save ADF image" : "Open ADF image"));
-    tags[1].ti_Tag = ASLFR_Window;
-    tags[1].ti_Data = (ULONG)WindowPointer(mode ? WIN_OPTIONS : WIN_MAIN);
+    tags[1].ti_Tag = ASL_Window;
+    parent = WindowPointer(device ? WIN_OPTIONS : WIN_MAIN);
+    tags[1].ti_Data = (ULONG)parent;
     tags[2].ti_Tag = ASL_FuncFlags;
-    tags[2].ti_Data = FILF_PATGAD | (save ? FILF_SAVE : 0);
-    tags[3].ti_Tag = ASLFR_InitialPattern;
-    tags[3].ti_Data = (ULONG)(mode==2 ? "#?.device" : mode ? "#?" : "#?.adf");
-    tags[4].ti_Tag = ASLFR_SleepWindow;
-    tags[4].ti_Data = TRUE;
-    tags[5].ti_Tag = mode==2 ? ASLFR_InitialDrawer : TAG_DONE;
-    tags[5].ti_Data = mode==2 ? (ULONG)"DEVS:" : 0;
-    tags[6].ti_Tag = TAG_DONE;
-    tags[6].ti_Data = 0;
-    if (__AslRequest_base(asl, req, tags) && req->rf_File && *req->rf_File) {
-        if (mode==2) {
+    tags[2].ti_Data = FILF_PATGAD | FILF_NEWIDCMP | (save ? FILF_SAVE : 0);
+    tags[3].ti_Tag = ASL_Pattern;
+    tags[3].ti_Data = (ULONG)(device ? "#?.device" : "#?.adf");
+    if (asl->lib_Version >= 38) {
+        tags[next].ti_Tag = ASLFR_SleepWindow;
+        tags[next++].ti_Data = TRUE;
+    } else if (parent) {
+        /* Native modal protection on V37, without changing any gadget's
+         * enabled/selected state. A separate IDCMP lets ASL receive input. */
+        InitRequester(&guard);
+        if (!Request(&guard, parent)) {
+            __FreeAslRequest_base(asl, req);
+            Acknowledge("Cannot open ASL file requester.");
+            return FALSE;
+        }
+        blocked = TRUE;
+    }
+    if (device) {
+        tags[next].ti_Tag = ASL_Dir;
+        tags[next++].ti_Data = (ULONG)"DEVS:";
+    }
+    tags[next].ti_Tag = TAG_DONE;
+    tags[next].ti_Data = 0;
+    chosen = __AslRequest_base(asl, req, tags);
+    if (blocked) EndRequest(&guard, parent);
+    if (chosen && req->rf_File && *req->rf_File) {
+        if (device) {
             /* OpenDevice expects the registered device name here, not the
              * requester's selected drawer or typed device/volume path. */
             unsigned char *leaf=(unsigned char *)FilePart(req->rf_File);
@@ -90,8 +114,8 @@ static unsigned char ChoosePath(unsigned char *out, unsigned char save, unsigned
         } else if (req->rf_Dir && strlen(req->rf_Dir) < sizeof(path)) {
             strcpy(path, req->rf_Dir);
             if (AddPart(path, req->rf_File, sizeof(path))) {
-                if (mode==1) accepted = !SetBufferName(path);
-                else { strcpy(out,path); accepted = TRUE; }
+                strcpy(out,path);
+                accepted = TRUE;
             }
         }
         if (!accepted) Acknowledge("Cannot use the selected path.");
@@ -104,12 +128,8 @@ unsigned char ChooseADF(unsigned char *out, unsigned char save) {
     return ChoosePath(out,save,FALSE);
 }
 
-unsigned char ChooseBufferFile(void) {
-    return ChoosePath(NULL,FALSE,TRUE);
-}
-
 unsigned char ChooseVirtualDevice(void) {
-    return ChoosePath(NULL,FALSE,2);
+    return ChoosePath(NULL,FALSE,TRUE);
 }
 
 void ASLFreeFileReq(void) {

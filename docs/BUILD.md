@@ -50,3 +50,18 @@ After building, run `sh scripts/package.sh` (requires `zip`, `install`, and
 is also included beside the executable for the built-in Help menu. Only the
 executable, icon, documentation and license are staged; no SDK material or
 working-tree test data is picked up.
+
+## Rebuild the Test 3 binary package
+
+After building the executable, run `scripts/package.sh` (Python 3 required).
+To package a non-default build directory, pass it as the first argument;
+the optional second argument is the output directory.
+
+```sh
+scripts/package.sh gcc-build dist
+(cd dist && sha256sum -c SHA256SUMS)
+```
+
+With identical inputs and the same Python/zlib implementation, the archive
+is reproducible. It has a fixed timestamp, stable ordering and file modes,
+and contains no ROMs, emulator state or SDK files.

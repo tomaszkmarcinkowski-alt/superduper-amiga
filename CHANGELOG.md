@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.50 Test 3 (AmigaOS version 37.50)
+
+- **ADF Image** replaces HD Buffer. DF0–DF3 are always physical drives.
+  Select one source to export or one or more destinations to import. ADF
+  and physical endpoints cannot be selected in conflicting directions.
+- Supports standard 880 KiB DD and 1760 KiB HD ADFs. All selected destinations
+  are checked before any write. **Verify** reads back each written track.
+- Fixed a Test 2 stall after selecting/cancelling ADF. The classic drive-click
+  timer no longer leaves the ADF event loop spinning.
+- Preserved the device chooser and manual Name entry. ASL V37 uses an
+  Intuition modal guard; V38+ uses native ASL parent-window sleep. If ASL
+  is absent, the classic modes still work.
+- Centered the physical drive labels and added native title-bar iconification
+  on Intuition V47 and newer. Earlier versions retain the existing button.
+- Removed the obsolete HD Buffer Filename control. Legacy `Mode HDBuffer`
+  is rejected instead of initiating an unintended physical copy.
+
 ## 3.50 Test 2 (AmigaOS version 37.50)
 
 - Aligned the shared drive/ADF labels and used uppercase DF0–DF3 without colons in the main window.
