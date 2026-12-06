@@ -20,6 +20,28 @@ Exit attempted to close the unopened translator and, once past that, the
 unopened ASL base. The build now uses strong zero-initialized library-base
 definitions. The optional Talk feature and ASL requester are retained.
 
+## ADF follow-up in WinUAE / AmigaOS 3.2
+
+**Known issue in the released Test 2 ZIP:** selecting DF0 → ADF and cancelling
+the save requester returned to the main window, but the application could
+then spin on a completed floppy polling timer. No ADF was written and the
+source image remained unchanged. The results in the following table are
+from a **subsequent development build** with the idle-loop fix, not from
+the Test 2 ZIP.
+
+| Scenario | Development build result |
+| --- | --- |
+| Cancel ASL in both directions; block the second ADF endpoint | Pass. The application and automation remained responsive. |
+| DF0 → ADF → DF1 with Verify on | Pass. Export and destination each matched all 901,120 bytes of the untouched DD source. |
+| Reject a 901,119-byte file and a 1,802,240-byte HD ADF | Pass. Standard DD size required. |
+| Missing media and write-protected destination | Pass. Distinct messages; the target was not changed. |
+| Stop export over an existing disposable ADF | Pass. Existing file preserved and partial staging removed. |
+| Options and drive controls | Pass for both browsers, separate paths, bare device name, F/E/C shortcuts, Retry −/+ and four physical slots. |
+| Larger screen font and physical Amiga | Not covered by this follow-up. |
+
+These results describe the original DF3/ADF selector. A redesigned ADF
+mode needs its own end-to-end verification.
+
 ## Suggested WinUAE checklist
 
 Use only fresh copies of test images. Keep a second untouched copy and write
