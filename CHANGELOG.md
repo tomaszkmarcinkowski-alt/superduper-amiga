@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.50 Test 4 (AmigaOS version 37.50)
+
+- ADF export and import use the same raw DMA drive access and MFM codec
+  as classic buffered copying, rather than trackdisk sector/format commands.
+- Info shows ADF progress per drive. Track failures follow the selected
+  retry count; copying continues after recoverable track failures.
+- A completed export with unreadable tracks fills those tracks with
+  zeroes under the chosen ADF filename, with no second partial image.
+  Stop or file I/O failure still prevents replacing the selected ADF.
+- ADF and classic modes share “There were errors.” and the same disk
+  presence, write protection and incompatible-drive messages. ADF-specific
+  file and size errors retain their own messages.
+
 ## 3.50 Test 3 (AmigaOS version 37.50)
 
 - **ADF Image** replaces HD Buffer. DF0–DF3 are always physical drives.

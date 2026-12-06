@@ -10,6 +10,9 @@ cc -std=c89 -pedantic -Wall -Wextra -Werror -I. -I"$base/SD3" "$base/host/test_f
 sed '/^#include "SD.h"$/d' "$base/SD3/adftransfer.c" > transfer.inc
 cc -std=c89 -pedantic -Wall -Wextra -Werror -I. -I"$base/SD3" "$base/host/test_transfer.c" -o transfer
 ./transfer
+sed -n '/^static int ADFMediaReady(/,/^static const struct AdfDiskHooks ADFHooks=/p' "$base/SD3/SD.c" | sed '$d' > raw_drive.inc
+cc -std=c89 -pedantic -Wall -Wextra -Werror -I. -I"$base/SD3" "$base/host/test_raw_drive.c" -o raw_drive
+./raw_drive
 cc -std=c89 -pedantic -Wall -Wextra -Werror -I"$base/SD3" "$base/test_adf.c" "$base/SD3/adf.c" -o format
 ./format
 sed -n '/^void ASLInit(/,/^static struct TagItem /p' "$base/SD3/ASL.c" | sed '$d' > ui.inc

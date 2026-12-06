@@ -321,7 +321,7 @@ void RemovePostedDRU(void) {
 	the heads and we store the original track, so we can get out of here
 	under 1.3 without asking for ejection of all disks. */
 
-unsigned char GrabUnits(unsigned char UnitMask) {
+static unsigned char GrabDriveResource(unsigned char UnitMask, int adf) {
 
 	unsigned char Unit;
 
@@ -338,10 +338,16 @@ unsigned char GrabUnits(unsigned char UnitMask) {
 	UnitMask &= 0xF;
 
 	for(Unit=0; Unit<4; Unit++)
-		if (TDU_PublicUnit[Unit]) {
-			Inhibit(df[Unit], DOSTRUE);
-			InhibitMask |= MASK(Unit);
-		}
+        if (TDU_PublicUnit[Unit] && (!adf || INMASK(Unit,UnitMask))) {
+            if (adf) {
+                if (!Inhibit(df[Unit], DOSTRUE)) {
+                    DropUnits();
+                    Acknowledge("Can't inhibit the selected disk.");
+                    return 0;
+                }
+            } else Inhibit(df[Unit], DOSTRUE);
+            InhibitMask |= MASK(Unit);
+        }
 
 	if (!GetUnit(&DRU)) {
 		DropUnits();
@@ -355,6 +361,20 @@ unsigned char GrabUnits(unsigned char UnitMask) {
 	return(1);
 }
 
+unsigned char GrabUnits(unsigned char mask) {
+    return GrabDriveResource(mask,0);
+}
+
+unsigned char GrabADFUnits(unsigned char mask) {
+    unsigned unit;
+    for(unit=0;unit<4;++unit)
+        if(INMASK(unit,mask) && !TDU_PublicUnit[unit]) {
+            Acknowledge(NoDiskResourceMsg);
+            return 0;
+        }
+    return GrabDriveResource(mask,1);
+}
+
 /* We release the units to the system. First of all, we restore the heads to the
 	original position. */
 
@@ -364,7 +384,7 @@ void DropUnits(void) {
 
 	if (GotUnit) {
 		for(Unit=0; Unit<4; Unit++)
-			if (TDU_PublicUnit[Unit]) SetPublicUnit(Unit);
+			if (INMASK(Unit,InhibitMask) && TDU_PublicUnit[Unit]) SetPublicUnit(Unit);
 		GiveUnit();
 		GotUnit = 0;
 	}

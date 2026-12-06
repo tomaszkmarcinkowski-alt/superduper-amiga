@@ -1,4 +1,5 @@
 #include "SD.h"
+#include "adf.h"
 
 #define ESC_CODE 0x1B
 
@@ -259,7 +260,7 @@ static void UpdateChoiceMask(void) {
     EnableGadgets(CurrentMask);
 }
 
-/* ADF uses trackdisk rather than these legacy disk.resource acquisitions. */
+/* ADF takes its selected drives only when Copy starts, after the ASL requester. */
 static void LockDiskChoices(void) {
     if(ADFMode || (!Dest && Source<0))DropUnits();
     else if(!GrabUnits(PresentDisks)) {
@@ -301,6 +302,7 @@ static void AfterCopy(void) {
 	}
 
 	WriteStatus("Idle");
+    if(ADFJob)DropUnits();
 
 	if (MungedBuffer) Acknowledge(BufferMungedMsg);
 
@@ -329,18 +331,14 @@ static void AfterCopy(void) {
 		case ERR_WRONGTYPE:
 			Acknowledge(CantMixFloppyTypes);
 			break;
-        case ERR_ADFNOMEDIA: Acknowledge("Insert a disk before copying an ADF."); break;
         case ERR_ADFSIZE: Acknowledge("Select matching 880 KiB DD or 1760 KiB HD media."); break;
-        case ERR_ADFPROTECTED: Acknowledge("ADF destination disk is write protected."); break;
-        case ERR_ADFDISKREAD: Acknowledge("Could not read the ADF source disk."); break;
-        case ERR_ADFDISKWRITE: Acknowledge("Could not write the ADF destination disk."); break;
-        case ERR_ADFVERIFY: Acknowledge("ADF destination disk did not match the image."); break;
-        case ERR_ADFSAMEVOLUME: Acknowledge("Choose an ADF on a different volume from the disk being copied."); break;
+        case ERR_ADFDISKREAD: Acknowledge("Source disk removed or changed."); break;
+        case ERR_ADFDISKWRITE: Acknowledge("Destination disk removed, changed or write protected."); break;
 	}
 
 	for(i=0; i<4; i++) {
 		if (((MASK(i) & ActualDest) || i == ActualSource) && Errors[i]) {
-			Acknowledge(ErrorsMsg);
+			if (!ADFJob || (!StoreError && !Stopped)) Acknowledge(ErrorsMsg);
 			break;
 		}
 	}
@@ -609,15 +607,87 @@ static void ResetToUnknown(void) {
 /* Here we take the action corresponding to an action gadget */
 
 static int WaitADF(void) {
-    if(Done || (SetSignal(0,0)&StopMask)) {Stopped=TRUE;return FALSE;}
+    if(Done || MungedBuffer || (SetSignal(0,0)&StopMask)) {Stopped=TRUE;return FALSE;}
     return TRUE;
 }
 
 static void ShowADFProgress(unsigned track) {
-    DrawMainBar(track);
+    /* Paint before either side of the cylinder can acquire error marks. */
+    if(!(track%2))DrawMainBar(track+1u);
 }
 
+static void ShowADFDrive(unsigned unit,unsigned track,unsigned event,unsigned tries,
+                         unsigned operation,int error) {
+    (void)operation;
+    (void)error;
+    switch(event) {
+    case ADF_DRIVE_ACTIVE:
+        if(!(track%2))DrawBar(unit,track+1u);
+        break;
+    case ADF_DRIVE_RETRY:
+        if(!tries)WriteRetriesErrors(unit,track,FALSE);
+
+        break;
+    case ADF_DRIVE_ERROR:
+        ++Errors[unit];
+        WriteRetriesErrors(unit,track,TRUE);
+
+        DisplayBeep(NULL);
+        break;
+    case ADF_DRIVE_OK:
+        Retries[unit]+=tries;
+        break;
+    }
+}
+
+/* Read the change latch without stepping: a step can acknowledge a swap. */
+static int ADFMediaReady(unsigned unit,int writing) {
+    const unsigned cia=GetCIAAPRA(unit,0,TRUE);
+    return (cia&CIAF_DSKCHANGE) && (!writing || (cia&CIAF_DSKPROT));
+}
+
+/* Share the raw DMA and the buffered copy engine's MFM codecs. Unlike
+ * Disk2Disk, an ADF stores only decoded sectors in logical order. */
+static int ADFRawTrack(unsigned unit,unsigned track,unsigned char *data,
+                       int writing,int verify,unsigned *operation) {
+    unsigned char *raw=ReadBuffer[0]+GapSize+8;
+    unsigned char *check=VerifyBuffer[0]+8;
+    *operation=writing?ADF_DISK_WRITE:ADF_DISK_READ;
+    if(!ADFMediaReady(unit,writing))return ADF_IO_MEDIA;
+    MoveHead(unit,track);
+    WaitHeads();
+    if(!ADFMediaReady(unit,writing))return ADF_IO_MEDIA;
+    if(!WaitADF())return ADF_IO_STOP;
+    if(!writing) {
+        StartRead(unit,track,raw,FALSE);
+        WaitDMA();
+        if(!ADFMediaReady(unit,FALSE))return ADF_IO_MEDIA;
+        return StoreADFTrack(raw,unit,track,data)?ADF_IO_RETRY:ADF_IO_OK;
+    }
+    memset(raw-GapSize,0xaa,GapSize);
+    if(RetrieveADFTrack(track,raw,data))return ADF_IO_RETRY;
+    if(!WaitADF())return ADF_IO_STOP;
+    if(!ADFMediaReady(unit,TRUE))return ADF_IO_MEDIA;
+    StartWrite(MASK(unit),track,raw-GapSize,WriteLength+GapSize,unit,NULL,TRUE);
+    WaitDMA();
+    if(!ADFMediaReady(unit,TRUE))return ADF_IO_MEDIA;
+    if(verify) {
+        *operation=ADF_DISK_VERIFY;
+        if(!WaitADF())return ADF_IO_STOP;
+        StartRead(unit,track,check,TRUE);
+        WaitDMA();
+        if(!ADFMediaReady(unit,TRUE))return ADF_IO_MEDIA;
+        if(VerifyTrack(raw,check,unit,track))return ADF_IO_RETRY;
+    }
+    return ADF_IO_OK;
+}
+
+static const struct AdfDiskHooks ADFHooks={WaitADF,GetRetryNumber,ShowADFProgress,ShowADFDrive,ADFRawTrack};
+
 static unsigned char StartADF(void) {
+    unsigned unit,mask,cia;
+    ULONG type=DRT_EMPTY,selected;
+    const unsigned char *failure;
     if(!ADFModeAvailable() || RexxMsg || AutoFlag || Copying)return 1;
     if(!HasADFEndpoints()) {Acknowledge("Select a source or destination drive for ADF Image."); return 3;}
     if(GetSCyl()!=0 || GetECyl()!=79) {
@@ -626,19 +696,58 @@ static unsigned char StartADF(void) {
     }
     DropUnits();
     if(!ChooseADF(ADFPath,Source>=0))return 1;
+    switch(AdfFileDiskConflict(ADFPath,Source,Dest)) {
+    case ERR_ADFSAMEVOLUME:
+        Acknowledge("Choose an ADF on a different volume from the disk being copied."); return 6;
+    case ERR_CANTOPENFILE:
+        Acknowledge("Cannot resolve the selected ADF volume."); return 6;
+    }
+    RemoveClick();
+    mask=Source<0?Dest:MASK(Source);
+    if(!GrabADFUnits(mask))return 6;
+    for(unit=0;unit<4;++unit) if(mask&MASK(unit)) {
+        cia=GetReallyCIAAPRA(unit);
+        if(!(cia&CIAF_DSKCHANGE)) {
+            NoDiskPresentMsg[16]='0'+unit;
+            failure=NoDiskPresentMsg;
+            goto reject;
+        }
+        if(Source<0 && !(cia&CIAF_DSKPROT)) {
+            WriteProtectedMsg[13]='0'+unit;
+            failure=WriteProtectedMsg;
+            goto reject;
+        }
+        selected=ReadUnitID(unit);
+        failure=CantMixFloppyTypes;
+        if((selected!=DRT_AMIGA && selected!=DRT_150RPM) ||
+           (type!=DRT_EMPTY && type!=selected))goto reject;
+        type=selected;
+    }
+    CurrentType=type;
+    failure=CantAllocateDiskBuffers;
+    if(!ReAllocTDBuffers())goto reject;
     memset(Errors,0,sizeof(Errors));
     memset(Retries,0,sizeof(Retries));
     ActualSource=Source<0 ? 4 : Source;
     ActualDest=Dest;
+    memset(DrawColor,Verify?3:2,sizeof(DrawColor));
+    if(ActualSource<4)DrawColor[ActualSource]=1;
     ADFJob=TRUE;
     Copying=COPY;
     Stopped=FALSE;
     ReadEClock(&StartECLock);
+    StartMotorsInUse();
+    SetUpDisksA();
     WipeProgress(0);
     EnableGadgets(CurrentMask&COPYMASK);
-    WriteStatus("ADF copy");
+    WriteStatus("Copy");
+    SetUpDisksB(mask,0);
     Signal(Copier,StartMask);
     return 0;
+reject:
+    DropUnits();
+    Acknowledge((unsigned char *)failure);
+    return 6;
 }
 
 static unsigned char SwitchActions(short GN) {
@@ -849,8 +958,13 @@ void __saveds CopyTask(void) {
 		FlushVars();
         if(ADFJob) {
             StoreError=AdfTransferDisk(ADFPath,ActualSource==4?-1:ActualSource,
-                                       ActualDest,Verify,WaitADF,ShowADFProgress);
+                                       ActualDest,Verify,SPT,&ADFHooks);
+            WaitDMA();
+            WaitHeads();
+            StopMotorsInUse();
             if(StoreError)Stopped=TRUE;
+            WriteElapsed(&StartECLock);
+            if(!Stopped)DisplayBeep(NULL);
             Signal(Me,CopierMask);
             continue;
         }

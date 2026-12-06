@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a deterministic Test 3 ZIP from an already compiled Amiga binary."""
+"""Build a deterministic Test 4 ZIP from an already compiled Amiga binary."""
 import hashlib
 from pathlib import Path
 import stat
@@ -8,7 +8,7 @@ import zipfile
 
 build = Path(sys.argv[1])
 dist = Path(sys.argv[2])
-name = "SuperDuper-3.50-test.3-m68k"
+name = "SuperDuper-3.50-test.4-m68k"
 files = {
     "SD": (build / "SD", 0o755),
     "SD.info": (build / "SD.info", 0o644),
