@@ -13,9 +13,10 @@ back up an existing ADF before replacing it.
 
 ## Screenshots
 
-Main window in **ADF Image** mode:
+**3.50 Test 3, main window:** **ADF Image** is selected in the **Mode** panel;
+DF0–DF3 remain physical drive slots.
 
-![SuperDuper main window in ADF Image mode](docs/superduper-main-adf.png)
+![SuperDuper 3.50 Test 3 with ADF Image selected in the Mode panel](docs/superduper-test3-main-adf-image.png)
 
 The **Options** window:
 
