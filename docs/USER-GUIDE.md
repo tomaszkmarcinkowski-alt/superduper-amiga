@@ -17,6 +17,10 @@ It documents the original 3.13 release; the differences below apply to 3.50.
 
 ## Copy between a drive and a standard ADF
 
+ADF and both Options **?** buttons require `asl.library` V37 or newer.
+Without it, the physical **DF3** slot stays in place and the **Filename**
+and Virtual Disk **Name** fields can still be entered manually.
+
 1. Open **Options** and select **Enable ADF**. The **DF3:** row becomes **ADF** on
    both sides of the main window. To use the physical **DF3:** again, clear
    **Enable ADF**.

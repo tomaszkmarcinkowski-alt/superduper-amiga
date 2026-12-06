@@ -5,19 +5,31 @@ continuation starts at **3.50** and adds standard ADF transfers and a more
 usable Options window. The Amiga executable is called `SD`; AmigaDOS Version
 reports `37.50`.
 
-**3.50 Test 1 is a prerelease.** Use disposable floppy images in WinUAE first.
+**3.50 Test 2 is a prerelease.** Use disposable floppy images in WinUAE first.
 Writing to a floppy replaces its contents. Keep originals write-protected and
 back up an existing ADF before replacing it.
 
+## Screenshots
+
+Main window with **Enable ADF** active:
+
+![SuperDuper main window with ADF enabled](docs/superduper-main-adf.png)
+
+The **Options** window:
+
+![SuperDuper Options window](docs/superduper-options.png)
+
 ## Get started
 
-1. Download the `SuperDuper-3.50-test.1-m68k.zip` asset from
+1. Download the `SuperDuper-3.50-test.2-m68k.zip` asset from
    [Releases](../../releases) and extract it to a new drawer.
 2. Keep `SD` and `SD.info` together. Double-click `SD` in Workbench or run it
    from the AmigaDOS Shell.
 3. For ADF, open **Options**, enable **Enable ADF**, select the source and
    destination, then click **Copy**. SuperDuper opens the AmigaOS file requester
-   at that point. With ADF disabled, **DF3:** is available as before.
+   at that point. With ADF disabled, the **DF3** slot uses the physical drive.
+   If `asl.library` V37 or newer is unavailable, ADF and both Options **?**
+   buttons are disabled; regular floppy operations and manual entry still work.
 
 See the [3.50 user guide](docs/USER-GUIDE.md) for all new controls, the supported
 ADF format, and known limitations; the [test matrix](docs/TESTING.md) separates

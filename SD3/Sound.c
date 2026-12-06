@@ -1,5 +1,8 @@
 #include "SD.h"
 #include <devices/narrator.h>
+#ifdef __GNUC__
+#define TRANSLATOR_BASE_NAME VoiceTranslatorBase
+#endif
 #include <proto/translator.h>
 
 #define PHONEMESSIZE 512
@@ -10,7 +13,14 @@ static struct MsgPort *VoicePort;
 static unsigned char *Phonemes;
 static struct narrator_rb *rb;
 
+/* Keep the optional translator handle in storage owned by the voice
+ * subsystem. The GNU SDK can use a private base for its inline call. */
+#ifdef __GNUC__
+static struct Library *VoiceTranslatorBase;
+#else
 struct Library *TranslatorBase;
+#define VoiceTranslatorBase TranslatorBase
+#endif
 
 /*
  * The following functions manage the voice system. They are called
@@ -27,7 +37,7 @@ int OpenVoice(void) {
 
 	if ((VoicePort = CreateMsgPort()) &&
 		(rb = (void *)CreateIORequest(VoicePort, sizeof(struct narrator_rb))) &&
-		(TranslatorBase = OpenLibrary("translator.library",0)) &&
+		(VoiceTranslatorBase = OpenLibrary("translator.library",0)) &&
 		(Phonemes = AllocMem(PHONEMESSIZE, MEMF_PUBLIC | MEMF_CLEAR)) &&
 		(VoiceOpen = !OpenDevice("narrator.device", 0, rb, 0))) {
 		rb->message.io_Command = CMD_WRITE;
@@ -63,9 +73,9 @@ void CloseVoice(void) {
 		VoicePort = NULL;
 	}
 
-	if (TranslatorBase) {
-		CloseLibrary(TranslatorBase);
-		TranslatorBase = NULL;
+	if (VoiceTranslatorBase) {
+		CloseLibrary(VoiceTranslatorBase);
+		VoiceTranslatorBase = NULL;
 	}
 
 	if (Phonemes) {

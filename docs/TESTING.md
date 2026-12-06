@@ -1,12 +1,24 @@
-# 3.50 Test 1 verification
+# 3.50 Test 2 verification
 
 | Test | Result |
 | --- | --- |
 | Clean MC68000 GCC/vasm build | Pass. Amiga Hunk executable. |
 | Host tests, `sh host/test.sh` | Six test programs passed: file adapter, transfer mock, ADF format, requester/numeric controls, shortcuts, font-aware layout. |
-| Latest graphical QA build vs clean rebuild | Identical executable bytes. Visual review of fixed-size Options was on WinUAE / AmigaOS 3.2. |
+| Corrected drive labels and title, Options | Pass in WinUAE / AmigaOS 3.2. Main view with ADF enabled and Options captured from the verified binary. |
+| Native close, Escape, and close after opening and cancelling Filename ASL | Pass in WinUAE / AmigaOS 3.2. Each returned to the same Shell session and retained a RAM: test file; the Filename value was unchanged by Cancel. |
+| ASL unavailable at startup | Pass in WinUAE / AmigaOS 3.2 with a separate build forcing only the ASL open result to fail: both browse buttons and Enable ADF disabled, Options F shortcut ignored, manual fields and physical slots retained, clean exit without resetting. Installed libraries unchanged. |
 | End-to-end timing and copying on physical Amigas | Not certified for this prerelease. |
 | Full compatibility matrix across Kickstart/Workbench and drive models | Not yet run. |
+
+## Shutdown diagnosis
+
+Test 1 reproduced address-error Guru 8000 0003 on native window close.
+The GNU build starts without the SDK startup code and opens its libraries
+explicitly. With common symbols, the linker substituted SDK autolib
+records with an initial base of `0xffffffff` for several library handles.
+Exit attempted to close the unopened translator and, once past that, the
+unopened ASL base. The build now uses strong zero-initialized library-base
+definitions. The optional Talk feature and ASL requester are retained.
 
 ## Suggested WinUAE checklist
 

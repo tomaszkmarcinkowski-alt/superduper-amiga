@@ -264,7 +264,7 @@ static void LockDiskChoices(void) {
 }
 
 void SetADFEnabled(unsigned char enabled) {
-    enabled=!!enabled;
+    enabled=!!enabled && ASLAvailable();
     if(Copying || ADFEnabled==enabled)return;
     if(Source==3) {Source=-1; SelectGadget(DF3S,FALSE);}
     if(Dest&MASK(3)) {Dest&=~MASK(3); SelectGadget(DF3D,FALSE);}
@@ -1204,6 +1204,8 @@ LONG main(void) {
 	DRU.dru_Message.mn_ReplyPort = ResPort;
 	if (!ARexxPort && !GUI) goto GameOver;
 
+	ASLInit();
+
 	GadgetMask = GADGETMASK | (PresentDisks = WhichDisks()) | (ARexx ? MASK(AREXX-2) : 0);
 
 	if (!ReAllocTDBuffers()) goto GameOver;
@@ -1320,7 +1322,7 @@ LONG main(void) {
 							ASSERT(G)
 							GadgetNumber = G->GadgetID;
                             if (GadgetNumber==OPT_BROWSE_BUFFER) {
-                                if(!Copying && GadgetEnabled(FILENAME)) {
+                                if(ASLAvailable() && !Copying && GadgetEnabled(FILENAME)) {
                                     DropUnits();
                                     ChooseBufferFile();
                                     LockDiskChoices();
@@ -1329,7 +1331,7 @@ LONG main(void) {
                                 break;
                             }
                             if (GadgetNumber==OPT_BROWSE_DEVICE) {
-                                if (!Copying && GadgetEnabled(VDNAME)) ChooseVirtualDevice();
+                                if (ASLAvailable() && !Copying && GadgetEnabled(VDNAME)) ChooseVirtualDevice();
                                 break;
                             }
 							if (GadgetNumber >= STEP_FIRST && GadgetNumber < STEP_END) {
@@ -1346,7 +1348,7 @@ LONG main(void) {
 						}
 
 						if (GadgetNumber == OPT_ENABLE_ADF) {
-							if (!ADFControlsBusy()) SetADFEnabled(MsgClass == RAWKEY
+							if (ASLAvailable() && !ADFControlsBusy()) SetADFEnabled(MsgClass == RAWKEY
 								? !ADFEnabled : (G->Flags & GFLG_SELECTED) != 0);
 							break;
 						}
@@ -1780,6 +1782,8 @@ GameOver:
 	if (Copier) {
 		Signal(Copier, StartMask);
 		Wait(CopierMask);
+		/* CopyTask has finished. Its Process is no longer ours to touch. */
+		Copier = NULL;
 	}
 	if (PendingRexxMsg) {
 		SetRexxError(PendingRexxMsg, 30);

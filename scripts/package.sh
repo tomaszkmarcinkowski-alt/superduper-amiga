@@ -6,7 +6,7 @@ for file in gcc-build/SD gcc-build/SD.info; do
 done
 mkdir -p dist
 dist="$(pwd)/dist"
-name=SuperDuper-3.50-test.1-m68k
+name=SuperDuper-3.50-test.2-m68k
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 mkdir -p "$stage/$name/docs"

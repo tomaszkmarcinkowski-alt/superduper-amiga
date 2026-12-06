@@ -13,7 +13,9 @@ static struct FileRequester req={"disk.adf","work:"};
 static int opens,closes,allocFails;
 static int library,answer,saves,freed,saveMode,disabled,deviceMode,deviceSaves;
 static unsigned short numbers[4];
-static struct Library { int unused; } asl;
+static struct Library { int unused; } asl, *AslBase;
+static struct FileRequester *FileRequester;
+static void FreeFileRequest(struct FileRequester *r) {assert(r==&req);++freed;}
 static struct Library *OpenLibrary(char *name,unsigned v) {assert(v==37 && !strcmp(name,"asl.library"));if(!library)return NULL;++opens;return &asl;}
 static void CloseLibrary(struct Library *base) {assert(base==&asl);++closes;}
 static struct FileRequester *__AllocAslRequest_base(struct Library *base,int t,void *a) {assert(base==&asl && t==ASL_FileRequest && a==NULL);return allocFails?NULL:&req;}
@@ -33,14 +35,22 @@ int main(void)
 {
     int i;
     unsigned char path[256]="old";
-    assert(!ChooseADF(path,0) && !saves);
+    ASLInit();
+    assert(!ASLAvailable() && !opens);
+    assert(!ChooseADF(path,0) && !ChooseBufferFile() && !ChooseVirtualDevice());
+    assert(!saves && !deviceSaves && !strcmp((char *)path,"old"));
+    ASLFreeFileReq();
+    assert(!closes);
     library=1;
+    ASLInit();
+    ASLInit();
+    assert(ASLAvailable() && opens==1 && closes==0);
     for(saveMode=0;saveMode<=1;++saveMode) {
         answer=0;strcpy((char *)path,"old");assert(!ChooseADF(path,saveMode) && !saves && !strcmp((char *)path,"old"));
         answer=1;assert(ChooseADF(path,saveMode) && !saves && !strcmp((char *)path,"work:disk.adf"));
     }
-    assert(freed==4 && opens==4 && closes==4);
-    allocFails=1;assert(!ChooseADF(path,0) && freed==4 && opens==5 && closes==5);
+    assert(freed==4 && opens==1 && closes==0);
+    allocFails=1;assert(!ChooseADF(path,0) && freed==4 && opens==1 && closes==0);
     allocFails=0;saveMode=0;answer=0;assert(!ChooseBufferFile() && !saves);
     answer=1;assert(ChooseBufferFile() && saves==1);
     deviceMode=1;req.rf_Dir="DEVS:";req.rf_File="qa.device";answer=0;
@@ -61,5 +71,8 @@ int main(void)
     numbers[SCYL]=numbers[ECYL]=10;
     StepOption(STEP_FIRST+5);StepOption(STEP_FIRST+6);
     assert(numbers[SCYL]==10 && numbers[ECYL]==10);
+    ASLFreeFileReq();
+    ASLFreeFileReq();
+    assert(!ASLAvailable() && opens==1 && closes==1);
     return 0;
 }

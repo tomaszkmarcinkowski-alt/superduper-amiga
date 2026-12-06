@@ -4,7 +4,9 @@ CC := $(SDK)/bin/m68k-amigaos-gcc
 AS := $(SDK)/bin/vasmm68k_mot
 OUT := gcc-build
 SRC := SD3
-CFLAGS := -I"$(XPK_INCLUDE)" -m68000 -Os -std=gnu89 -funsigned-char -fno-strict-aliasing -fno-builtin -fcommon
+# The custom startup opens libraries explicitly. Use strong, zero-filled
+# definitions instead of letting SDK autolib replace tentative bases with -1.
+CFLAGS := -I"$(XPK_INCLUDE)" -m68000 -Os -std=gnu89 -funsigned-char -fno-strict-aliasing -fno-builtin -fno-common
 CS := $(wildcard $(SRC)/*.c)
 OBJS := $(patsubst $(SRC)/%.c,$(OUT)/%.o,$(CS))
 ASMS := DMA Interrupt TrackDecode

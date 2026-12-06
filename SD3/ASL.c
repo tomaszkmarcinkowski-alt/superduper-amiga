@@ -6,6 +6,17 @@
 
 static struct FileRequester *FileRequester;
 
+/* Keep one optional library reference while the application is open.
+ * OpenLibrary handles both resident and on-disk libraries. */
+void ASLInit(void) {
+    if (!AslBase) AslBase = OpenLibrary("asl.library", 37);
+}
+
+unsigned char ASLAvailable(void) {
+    return AslBase != NULL;
+}
+
+
 static struct TagItem Tags[]={	{ ASL_Hail, (ULONG)&DefaultTitle },
 											{ ASL_Dir, (ULONG)&DefaultDir },
 											{ ASL_Pattern, (ULONG)&DefaultPattern },
@@ -22,7 +33,7 @@ unsigned char *GetFile(void) {
 
 	Tags[3].ti_Data = (ULONG)WindowPointer(WIN_MAIN);
 
-	if (AslBase || (AslBase = (void *)OpenLibrary("asl.library", 37))) {
+	if (ASLAvailable()) {
 		if (!FileRequester) {
 			if (!(FileRequester = AllocFileRequest())) return(NULL);
 			t = Tags;
@@ -42,14 +53,13 @@ static unsigned char ChoosePath(unsigned char *out, unsigned char save, unsigned
     struct TagItem tags[7];
     unsigned char path[256];
     unsigned char accepted = FALSE;
-    struct Library *asl = OpenLibrary("asl.library", 37);
+    struct Library *asl = AslBase;
     if (!asl) {
         Acknowledge("Cannot open ASL file requester.");
         return FALSE;
     }
     req = __AllocAslRequest_base(asl, ASL_FileRequest, NULL);
     if (!req) {
-        CloseLibrary(asl);
         Acknowledge("Cannot open ASL file requester.");
         return FALSE;
     }
@@ -87,7 +97,6 @@ static unsigned char ChoosePath(unsigned char *out, unsigned char save, unsigned
         if (!accepted) Acknowledge("Cannot use the selected path.");
     }
     __FreeAslRequest_base(asl, req);
-    CloseLibrary(asl);
     return accepted;
 }
 
@@ -104,6 +113,12 @@ unsigned char ChooseVirtualDevice(void) {
 }
 
 void ASLFreeFileReq(void) {
-	if (FileRequester) FreeFileRequest(FileRequester);
-	if (AslBase) CloseLibrary(AslBase);
+	if (FileRequester) {
+		FreeFileRequest(FileRequester);
+		FileRequester = NULL;
+	}
+	if (AslBase) {
+		CloseLibrary(AslBase);
+		AslBase = NULL;
+	}
 }

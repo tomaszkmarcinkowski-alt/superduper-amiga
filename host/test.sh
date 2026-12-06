@@ -12,7 +12,8 @@ cc -std=c89 -pedantic -Wall -Wextra -Werror -I. -I"$base/SD3" "$base/host/test_t
 ./transfer
 cc -std=c89 -pedantic -Wall -Wextra -Werror -I"$base/SD3" "$base/test_adf.c" "$base/SD3/adf.c" -o format
 ./format
-sed -n '/^static unsigned char ChoosePath(/,/^void ASLFreeFileReq(/p' "$base/SD3/ASL.c" | sed '$d' > ui.inc
+sed -n '/^void ASLInit(/,/^static struct TagItem /p' "$base/SD3/ASL.c" | sed '$d' > ui.inc
+sed -n '/^static unsigned char ChoosePath(/,$p' "$base/SD3/ASL.c" >> ui.inc
 sed -n '/^void StepOption(/,/^}/p' "$base/SD3/Window.c" >> ui.inc
 cc -std=c89 -Wall -Wextra -Werror -Wno-pointer-sign -I. "$base/host/test_ui.c" -o ui
 ./ui

@@ -26,14 +26,14 @@ extern unsigned char ADFControlsBusy(void);
 static char EnableADFText[]="Enable AD_F";
 
 static char *GadgetText[] = {
-								"df_0:",
-								"df_1:",
-								"df_2:",
-								"df_3:",
-								"df_0:",
-								"df_1:",
-								"df_2:",
-								"df_3:",
+								"DF_0",
+								"DF_1",
+								"DF_2",
+								"DF_3",
+								"DF_0",
+								"DF_1",
+								"DF_2",
+								"DF_3",
 								"_Stop",
 								"_Copy",
 								"_Read",
@@ -101,7 +101,7 @@ static struct List DiskList = { (struct Node *)&DiskList.lh_Tail, NULL, (struct 
 unsigned char s[128];	/* Temp string */
 
 static unsigned char ScreenTitle[] = "SuperDuper 3.50 Copyright © 1991-1994 Sebastiano Vigna";
-static unsigned char Title[] = "SuperDuper 3.50 by Sebastiano Vigna";
+static unsigned char Title[] = "SuperDuper 3.50 by Sebastiano Vigna, Tomasz Marcinkowski";
 static unsigned char InfoTitle[] = "SuperDuper 3.50 Info Window";
 static unsigned char OptTitle[] = "SuperDuper 3.50 Options Window";
 
@@ -287,7 +287,7 @@ void CloseAllWindows(void) {
 		CloseWin(WIN_MAIN);
 
 		((struct Process *)Me)->pr_WindowPtr = OldWindowPtr;
-		((struct Process *)Copier)->pr_WindowPtr = CopyTaskOldWindowPtr;
+		if (Copier) ((struct Process *)Copier)->pr_WindowPtr = CopyTaskOldWindowPtr;
 
 		FreeVisualInfo(VisualInfo);
 		VisualInfo = NULL;
@@ -806,17 +806,29 @@ static void UpdateWindow(int WindowNumber) {
 			DrawBevelBox(W->RPort, LeftBorder, TopBorder+YSize, XSize*39, (YSize*3)/2, GT_VisualInfo, VisualInfo, GTBB_Recessed, (ULONG)TRUE, TAG_DONE);
 			MakeNamedBox(W, "Mode", LeftBorder+XSize*56, TopBorder, XSize*15, YSize*9);
 			MakeNamedBox(W, "Src/Dest", LeftBorder+XSize*40+XSize/2, TopBorder, XSize*13+XSize/2, YSize*9);
-            if(Gadget[DF3S] && W->Width >= LeftBorder+50*XSize) {
-                struct Gadget *check=Gadget[DF3S];
-                const char *label=ADFEnabled?"ADF":"df3:";
-                int x=check->LeftEdge+check->Width+XSize/2;
-                int y=check->TopEdge+(check->Height-YSize)/2;
+            if(Gadget[DF0S] && W->Width >= LeftBorder+50*XSize) {
+                /* Source and destination share one label column. Keep all
+                   four labels on the same origin and baseline rules. */
+                static const char *labels[]={"DF0","DF1","DF2","DF3"};
+                int x=Gadget[DF0S]->LeftEdge+Gadget[DF0S]->Width+XSize/2;
                 SetDrMd(W->RPort,JAM1);
-                SetAPen(W->RPort,0);
-                RectFill(W->RPort,x,y,x+4*XSize,y+YSize-1);
-                SetAPen(W->RPort,ShadowPen);
-                Move(W->RPort,x,y+Font->tf_Baseline);
-                Text(W->RPort,label,strlen(label));
+                for(i=0;i<4;i++) {
+                    struct Gadget *check=Gadget[DF0S+i];
+                    const char *label=i==3 && ADFEnabled?"ADF":labels[i];
+                    int y=check->TopEdge+(check->Height-YSize)/2;
+                    SetAPen(W->RPort,0);
+                    RectFill(W->RPort,x,y,x+4*XSize,y+YSize-1);
+                    SetAPen(W->RPort,ShadowPen);
+                    Move(W->RPort,x,y+Font->tf_Baseline);
+                    Text(W->RPort,label,strlen(label));
+                    if(label==labels[i]) {
+                        int digitX=x+TextLength(W->RPort,label,2);
+                        int digitW=TextLength(W->RPort,label+2,1);
+                        int lineY=y+min(Font->tf_Baseline+1,YSize-1);
+                        Move(W->RPort,digitX,lineY);
+                        Draw(W->RPort,digitX+digitW-1,lineY);
+                    }
+                }
             }
 			CarvHorLine(W, LeftBorder, TopBorder, XSize*39);
 			CarvHorLine(W, LeftBorder, TopBorder+YSize*9-2, XSize*39);
@@ -1571,11 +1583,11 @@ void EnableGadgets(ULONG Mask) {
             if (StepButtons[i]) GT_SetGadgetAttrs(StepButtons[i], Window[WIN_OPTIONS], NULL,
                 GA_Disabled, (ULONG)!GadgetEnabled(VDNUMBER+i/2), TAG_DONE);
         if (BufferBrowse) GT_SetGadgetAttrs(BufferBrowse,Window[WIN_OPTIONS],NULL,
-            GA_Disabled,(ULONG)!GadgetEnabled(FILENAME),TAG_DONE);
+            GA_Disabled,(ULONG)(!ASLAvailable() || !GadgetEnabled(FILENAME)),TAG_DONE);
         if (DeviceBrowse) GT_SetGadgetAttrs(DeviceBrowse,Window[WIN_OPTIONS],NULL,
-            GA_Disabled,(ULONG)!GadgetEnabled(VDNAME),TAG_DONE);
+            GA_Disabled,(ULONG)(!ASLAvailable() || !GadgetEnabled(VDNAME)),TAG_DONE);
         if (ADFOption) GT_SetGadgetAttrs(ADFOption,Window[WIN_OPTIONS],NULL,
-            GA_Disabled,(ULONG)ADFControlsBusy(),TAG_DONE);
+            GA_Disabled,(ULONG)(!ASLAvailable() || ADFControlsBusy()),TAG_DONE);
     }
     ReleaseSemaphore(&Semaphore[WIN_OPTIONS]);
     ReleaseSemaphore(&Semaphore[WIN_MAIN]);

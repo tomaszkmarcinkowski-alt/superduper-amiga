@@ -1,6 +1,20 @@
 # Changelog
 
+## 3.50 Test 2 (AmigaOS version 37.50)
+
+- Aligned the shared drive/ADF labels and used uppercase DF0–DF3 without colons in the main window.
+- Added Tomasz Marcinkowski to the main window title alongside original
+  author Sebastiano Vigna. The original copyright remains unchanged.
+
+- Fixed Guru 8000 0003 when exiting: unopened library bases now start at
+  zero, and shutdown no longer accesses the terminated copier process.
+- If ASL V37 cannot be opened, keep the physical DF3 slot and manual Options
+  fields; disable Enable ADF and the two Options browse buttons.
+
 ## 3.50 Test 1 (AmigaOS version 37.50)
+
+Known issue: the original Test 1 can raise Guru 8000 0003 when closing.
+Use Test 2 for testing.
 
 ### Added
 

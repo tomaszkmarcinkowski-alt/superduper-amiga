@@ -158,6 +158,8 @@ void HyperHelp(void);
 void CloseHyperHelp(void);
 void StarTrek(void);
 extern unsigned char SetVolume(int);
+void ASLInit(void);
+unsigned char ASLAvailable(void);
 void ASLFreeFileReq(void);
 void REQFreeFileReq(void);
 void SetUpImages(void);
