@@ -9,8 +9,6 @@ reports `37.50`.
 Writing to a floppy replaces its contents. Keep originals write-protected and
 back up an existing ADF before replacing it.
 
-> **Test 3 status:** Standard DD/HD ADF round-trips passed in WinUAE. Classic Disk2Disk reported verification errors in Test 3, Test 2 and the original 3.13. [See the results and physical-Amiga check](docs/RELEASE-3.50-TEST.3.md#known-limit-classic-disk2disk).
-
 ## Screenshots
 
 **3.50 Test 3, main window:** **ADF Image** is selected in the **Mode** panel;
@@ -38,6 +36,17 @@ Without ASL, the fourth choice remains visible but disabled:
    HD (1760 KiB) ADFs are supported. Without `asl.library` V37 or newer,
    **ADF Image** is displayed but unavailable and the Virtual Disk browse button is
    disabled; ordinary floppy copying and manual device-name entry still work.
+
+## Compatibility and testing
+
+Standard DD and HD ADF Image round-trips passed in WinUAE. Classic **Disk2Disk**
+showed retries and reported verification errors. The same warning appeared in
+SuperDuper 3.13, which points to a possible interaction with WinUAE’s floppy
+timing or drive emulation, but does not establish the cause. The formatted DD
+copies from Test 3 and Test 2 matched the source byte-for-byte despite the
+warning. The cycle-exact 3.13 run also matched the source, but Verify still
+reported errors. Testing on a physical Amiga is still pending. See the
+[Disk2Disk control results](docs/TESTING.md#conventional-disk2disk-control).
 
 See the [3.50 user guide](docs/USER-GUIDE.md) for all new controls, the supported
 ADF format, and known limitations; the [test matrix](docs/TESTING.md) separates
